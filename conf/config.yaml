@@ -27,3 +27,17 @@ sea_graph:
   port_clearance_nm: 1.5
   # La Spezia sits at the back of a gulf whose mouth the Natural Earth 1:10m coastline pinches; value assumed.
   port_clearance_overrides_nm: {SPE: 3.0}
+
+weather:
+  lattice_deg: 0.5
+  batch_points: 100
+  marine:
+    url: https://marine-api.open-meteo.com/v1/marine
+    model: meteofrance_wave
+    variables: [wave_height, wave_direction, wave_period, swell_wave_height]
+    extra: {cell_selection: sea}
+  wind:
+    url: https://archive-api.open-meteo.com/v1/archive
+    model: ecmwf_ifs
+    variables: [wind_speed_10m, wind_direction_10m, wind_gusts_10m]
+    extra: {wind_speed_unit: kn}

@@ -1,0 +1,64 @@
+import numpy as np
+import pytest
+from shapely.geometry import Point
+
+from cruise.weather.snapshot import (
+    SnapshotError,
+    index_at,
+    load_snapshot,
+    synthetic_calm,
+    weather_lattice,
+    write_snapshot,
+)
+from tests.constants import BBOX
+
+T0 = np.datetime64("2025-03-29T12", "h")
+
+
+def _calm(hours=48):
+    return synthetic_calm(np.array([42.0]), np.array([4.5]), T0, hours)
+
+
+@pytest.mark.unit
+def test_snapshot_round_trip_and_tamper(tmp_path):
+    snap = _calm()
+    out = write_snapshot(snap, tmp_path / "calm")
+    back = load_snapshot(out)
+    assert back.times[0] == snap.times[0] and back.fields.keys() == snap.fields.keys()
+    assert back.kind == "synthetic" and back.replay_t0 == snap.replay_t0
+    assert np.array_equal(back.lat, snap.lat)
+    (out / "fields.npz").write_bytes((out / "fields.npz").read_bytes() + b"x")
+    with pytest.raises(SnapshotError, match="sha256"):
+        load_snapshot(out)
+
+
+@pytest.mark.unit
+def test_load_missing_dir_raises(tmp_path):
+    with pytest.raises(SnapshotError):
+        load_snapshot(tmp_path / "nope")
+
+
+@pytest.mark.unit
+def test_index_at_inside_and_outside_window():
+    snap = _calm()
+    assert index_at(snap, 0) == 0 and index_at(snap, 47) == 47
+    with pytest.raises(SnapshotError):
+        index_at(snap, 48)
+    with pytest.raises(SnapshotError):
+        index_at(snap, -1)
+
+
+@pytest.mark.unit
+def test_index_at_offset_and_off_grid():
+    snap = _calm()
+    snap2 = type(snap)(**{**snap.__dict__, "replay_t0": T0 + np.timedelta64(5, "h")})
+    assert index_at(snap2, 3) == 8
+    with pytest.raises(SnapshotError, match="grid"):
+        index_at(snap, 0.5)
+
+
+@pytest.mark.unit
+def test_lattice_is_sea_only(land):
+    lat, lon = weather_lattice(land, BBOX, 0.5)
+    assert 250 <= len(lat) <= 550 and not any(land.contains(Point(x, y)) for x, y in zip(lon, lat))
+    assert lon.min() >= BBOX[0] and lat.max() <= BBOX[3]
