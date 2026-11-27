@@ -34,3 +34,11 @@ def wzones(land):
     from cruise.data.zones import weather_zones
 
     return weather_zones(Path("seed"), land)
+
+
+@pytest.fixture(scope="session")
+def sea_graph():
+    """The real sea grid graph (cached build of seed land + ports)."""
+    from cruise.data.sea_graph import load_sea_graph
+
+    return load_sea_graph()

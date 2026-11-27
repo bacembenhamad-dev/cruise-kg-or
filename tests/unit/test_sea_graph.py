@@ -1,0 +1,56 @@
+import networkx as nx
+import numpy as np
+import pandas as pd
+import pytest
+from shapely.geometry import LineString, Point, box
+
+from cruise.data.geo import haversine_nm
+from cruise.data.sea_graph import build_sea_graph
+from cruise.data.seed_files import SeedError
+
+ISLAND = box(1.35, 1.35, 1.65, 1.65)
+STRIP = box(0.0, 0.29, 2.0, 0.31)  # thin land between grid rows 0.2 and 0.4
+
+
+def _ports(rows):
+    return pd.DataFrame(rows, columns=["id", "lat", "lon"])
+
+
+@pytest.mark.unit
+def test_nodes_on_land_are_dropped():
+    g = build_sea_graph(ISLAND, _ports([]), (0, 0, 3, 3), 0.1, 15, 1.5)
+    assert not any(ISLAND.contains(Point(x, y)) for x, y in zip(g.lon, g.lat, strict=True))
+
+
+@pytest.mark.unit
+def test_lane_crossing_thin_land_is_dropped():
+    g = build_sea_graph(STRIP, _ports([]), (0, 0, 2, 1), 0.2, 15, 1.5)
+    segs = [LineString([(g.lon[a], g.lat[a]), (g.lon[b], g.lat[b])]) for a, b in g.edges]
+    assert segs and not any(s.intersects(STRIP) for s in segs)
+
+
+@pytest.mark.unit
+def test_port_on_land_links_within_clearance():
+    land = box(0.0, 0.0, 1.0, 3.0)  # port sits 0.5 nm inside the coast
+    g = build_sea_graph(land, _ports([("P", 1.5, 1.0 - 0.5 / 60)]), (0, 0, 3, 3), 0.1, 15, 1.5)
+    assert (g.edge_kind[np.any(g.edges == g.index["P"], axis=1)] == "access").sum() >= 1
+
+
+@pytest.mark.unit
+def test_unreachable_port_names_itself():
+    with pytest.raises(SeedError, match="INLAND"):
+        build_sea_graph(box(0, 0, 3, 3), _ports([("INLAND", 1.5, 1.5)]), (0, 0, 4, 4), 0.1, 15, 1.5)
+
+
+@pytest.mark.unit
+def test_real_graph(sea_graph):
+    real = sea_graph
+    assert 1500 <= (real.kind == "grid").sum() <= 4000
+    assert {"MRS", "BCN", "LGO", "PMO", "NAP", "LIV"} <= set(real.ids)
+    a, b = real.edges[0]
+    assert real.nm[0] == pytest.approx(
+        haversine_nm(real.lat[a], real.lon[a], real.lat[b], real.lon[b])
+    )
+    g = nx.Graph()
+    g.add_edges_from(map(tuple, real.edges))
+    assert nx.has_path(g, real.index["MRS"], real.index["LGO"])

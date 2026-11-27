@@ -1,0 +1,215 @@
+"""Sea grid graph: regular lon/lat grid of sea nodes, 16-neighbour lanes, port access links."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import shapely
+from shapely.geometry import Point, box
+from shapely.geometry.base import BaseGeometry
+
+from cruise.config import load_config
+from cruise.data.fleet import load_ports
+from cruise.data.geo import EARTH_RADIUS_NM, buffer_nm
+from cruise.data.seed_files import SEED_DIR, SeedError
+from cruise.data.zones import BBox, load_land
+
+# Half set of the 16-neighbour stencil as (di, dj) = (lon steps, lat steps); undirected.
+LANE_OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)]
+MAX_PORT_LINKS = 8
+# A port with no link at the nominal clearance (La Spezia: its gulf mouth clips every straight
+# segment to the 0.2 deg grid) is retried with the clearance disc doubled, then quadrupled.
+CLEARANCE_RETRIES = (1, 2, 4)
+CACHE_VERSION = 1
+
+
+@dataclass(frozen=True, eq=False)
+class SeaGraph:
+    """Undirected sea graph. Node arrays are aligned on `ids`; edge arrays on rows of `edges`."""
+
+    ids: list[str]
+    lat: np.ndarray
+    lon: np.ndarray
+    kind: np.ndarray  # "grid" | "port"
+    edges: np.ndarray  # (m, 2) int node indices
+    nm: np.ndarray  # (m,) great-circle length in nautical miles
+    edge_kind: np.ndarray  # "lane" | "access"
+    index: dict[str, int]
+
+    def adjacency(self) -> list[list[tuple[int, float]]]:
+        """Undirected adjacency lists: adj[u] = [(v, nm), ...]."""
+        adj: list[list[tuple[int, float]]] = [[] for _ in self.ids]
+        for (a, b), w in zip(self.edges.tolist(), self.nm.tolist(), strict=True):
+            adj[a].append((b, w))
+            adj[b].append((a, w))
+        return adj
+
+
+def _haversine_nm_vec(lat1, lon1, lat2, lon2) -> np.ndarray:
+    p1, p2 = np.radians(lat1), np.radians(lat2)
+    h = (
+        np.sin((p2 - p1) / 2) ** 2
+        + np.cos(p1) * np.cos(p2) * np.sin(np.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_NM * np.arcsin(np.sqrt(h))
+
+
+def _segments(lon: np.ndarray, lat: np.ndarray, a: np.ndarray, b: np.ndarray):
+    coords = np.stack(
+        [np.column_stack([lon[a], lat[a]]), np.column_stack([lon[b], lat[b]])], axis=1
+    )
+    return shapely.linestrings(coords)
+
+
+def _grid_lanes(land: BaseGeometry, bbox: BBox, res_deg: float):
+    lon_min, lat_min, lon_max, lat_max = bbox
+    ni = int(np.floor((lon_max - lon_min) / res_deg + 1e-9)) + 1
+    nj = int(np.floor((lat_max - lat_min) / res_deg + 1e-9)) + 1
+    jj, ii = np.meshgrid(np.arange(nj), np.arange(ni), indexing="ij")
+    lon_all = lon_min + ii * res_deg
+    lat_all = lat_min + jj * res_deg
+    sea = ~shapely.contains_xy(land, lon_all.ravel(), lat_all.ravel()).reshape(nj, ni)
+    node_of = np.full((nj, ni), -1, dtype=np.int64)
+    node_of[sea] = np.arange(int(sea.sum()))
+    lon, lat = lon_all[sea], lat_all[sea]
+    ids = [f"W{j}_{i}" for j, i in zip(jj[sea], ii[sea], strict=True)]
+
+    pairs = []
+    for di, dj in LANE_OFFSETS:
+        j0, j1 = max(0, -dj), min(nj, nj - dj)
+        i0, i1 = 0, ni - di
+        a = node_of[j0:j1, i0:i1]
+        b = node_of[j0 + dj : j1 + dj, i0 + di : i1 + di]
+        ok = (a >= 0) & (b >= 0)
+        pairs.append(np.column_stack([a[ok], b[ok]]))
+    cand = np.concatenate(pairs)
+    if len(cand):
+        crosses = shapely.intersects(land, _segments(lon, lat, cand[:, 0], cand[:, 1]))
+        cand = cand[~crosses]
+    return ids, lon, lat, cand
+
+
+def build_sea_graph(
+    land: BaseGeometry,
+    ports: pd.DataFrame,
+    bbox: BBox,
+    res_deg: float,
+    port_link_nm: float,
+    port_clearance_nm: float,
+) -> SeaGraph:
+    """Build the grid graph over `bbox`, then attach every port with access links.
+
+    Grid nodes inside land are dropped; a lane is kept only if both ends are sea and the
+    segment does not touch land. A port links to up to 8 nearest grid nodes within
+    `port_link_nm` whose segment stays clear of land once land is cut back by a
+    `port_clearance_nm` disc around the port (ports sit on the coast); if that finds nothing
+    the disc is doubled, then quadrupled. Raises SeedError naming a port that cannot be linked.
+    """
+    shapely.prepare(land)
+    ids, lon, lat, lanes = _grid_lanes(land, bbox, res_deg)
+    n_grid = len(ids)
+    lane_nm = _haversine_nm_vec(
+        lat[lanes[:, 0]], lon[lanes[:, 0]], lat[lanes[:, 1]], lon[lanes[:, 1]]
+    )
+
+    p_ids, p_lat, p_lon = [], [], []
+    acc_edges: list[tuple[int, int]] = []
+    acc_nm: list[float] = []
+    margin = port_link_nm / 60 * 2 + res_deg
+    for k, row in enumerate(ports.itertuples(index=False)):
+        pid, plat, plon = str(row.id), float(row.lat), float(row.lon)
+        dist = _haversine_nm_vec(plat, plon, lat, lon)
+        order = np.argsort(dist, kind="stable")
+        order = order[dist[order] <= port_link_nm]
+        local = land.intersection(box(plon - margin, plat - margin, plon + margin, plat + margin))
+        links: list[int] = []
+        for factor in CLEARANCE_RETRIES:
+            clear = local.difference(buffer_nm(Point(plon, plat), port_clearance_nm * factor))
+            for g in order:
+                if len(links) == MAX_PORT_LINKS:
+                    break
+                seg = shapely.linestrings([[plon, plat], [lon[g], lat[g]]])
+                if not shapely.intersects(clear, seg):
+                    links.append(int(g))
+            if links:
+                break
+        acc_edges += [(n_grid + k, g) for g in links]
+        acc_nm += [float(dist[g]) for g in links]
+        if not links:
+            raise SeedError(f"port {pid}: no sea node within {port_link_nm:g} nm")
+        p_ids.append(pid)
+        p_lat.append(plat)
+        p_lon.append(plon)
+
+    all_ids = ids + p_ids
+    edges = np.concatenate([lanes, np.array(acc_edges, dtype=np.int64).reshape(-1, 2)])
+    return SeaGraph(
+        ids=all_ids,
+        lat=np.concatenate([lat, np.array(p_lat, dtype=float)]),
+        lon=np.concatenate([lon, np.array(p_lon, dtype=float)]),
+        kind=np.array(["grid"] * n_grid + ["port"] * len(p_ids)),
+        edges=edges,
+        nm=np.concatenate([lane_nm, np.array(acc_nm, dtype=float)]),
+        edge_kind=np.array(["lane"] * len(lanes) + ["access"] * len(acc_edges)),
+        index={s: i for i, s in enumerate(all_ids)},
+    )
+
+
+def _cache_key(seed_dir: Path, section: dict) -> str:
+    h = hashlib.sha256()
+    h.update(str(CACHE_VERSION).encode())
+    h.update((seed_dir / "geo" / "land_wmed.geojson").read_bytes())
+    h.update((seed_dir / "ports.csv").read_bytes())
+    h.update(json.dumps(section, sort_keys=True).encode())
+    return h.hexdigest()
+
+
+def load_sea_graph(
+    seed_dir: Path = SEED_DIR, cfg: dict | None = None, cache_dir: Path = Path("data/cache")
+) -> SeaGraph:
+    """Build (or load from `cache_dir`) the sea graph from seed land, ports and `sea_graph` config.
+
+    `cfg` is the full config dict (default: conf/config.yaml). The cache file name carries a
+    sha256 of the land file, ports.csv and the config section, so any change rebuilds it.
+    """
+    seed_dir, cache_dir = Path(seed_dir), Path(cache_dir)
+    section = (cfg or load_config())["sea_graph"]
+    path = cache_dir / f"sea_graph_{_cache_key(seed_dir, section)}.npz"
+    if path.exists():
+        with np.load(path, allow_pickle=False) as z:
+            ids = z["ids"].tolist()
+            return SeaGraph(
+                ids=ids,
+                lat=z["lat"],
+                lon=z["lon"],
+                kind=z["kind"],
+                edges=z["edges"],
+                nm=z["nm"],
+                edge_kind=z["edge_kind"],
+                index={s: i for i, s in enumerate(ids)},
+            )
+    g = build_sea_graph(
+        load_land(seed_dir),
+        load_ports(seed_dir),
+        tuple(section["bbox"]),
+        float(section["res_deg"]),
+        float(section["port_link_nm"]),
+        float(section["port_clearance_nm"]),
+    )
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp.npz")
+    np.savez_compressed(
+        tmp,
+        ids=np.array(g.ids),
+        lat=g.lat,
+        lon=g.lon,
+        kind=g.kind,
+        edges=g.edges,
+        nm=g.nm,
+        edge_kind=g.edge_kind,
+    )
+    tmp.replace(path)
+    return g
