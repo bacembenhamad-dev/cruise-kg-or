@@ -12,7 +12,7 @@ from cruise.data.regulations import load_regulations
 from cruise.data.sea_graph import load_sea_graph, route_geometry
 from cruise.data.seed_files import load_parameters
 from cruise.data.zones import Zone, load_land, regulatory_zones, weather_zones
-from cruise.weather.snapshot import load_scenarios
+from cruise.weather.snapshot import WeatherSnapshot, load_scenarios
 from cruise.weather.summaries import zone_conditions
 
 BATCH = 5000
@@ -20,16 +20,26 @@ SIMPLIFY_DEG = 0.01
 WKT_DECIMALS = 5
 ALL_SEA_ZONE = "MED"  # contains every node, so no IN_ZONE edge is stored for it
 MIN_CROSSING_NM = 0.05  # shorter overlaps are rounding noise, no CROSSES edge
-CRUISE_TAIL_H = 24  # the weather window runs to the last departure plus this
+CRUISE_TAIL_H = 24  # the weather window runs to the last departure plus this (also the
+# window end of the last leg, whose arrival time is not published)
 NOGO_ZONE = "IT_MPA"  # published legs are routed around it (ships > 500 GT banned inside)
 REPLAY_SOURCES = ("OPEN_METEO_MARINE", "OPEN_METEO_ARCHIVE")
 SYNTHETIC_SOURCES = ("ASSUMPTION",)
 
 
-def _scenario_rows(wzones: dict[str, Zone], hours: tuple[float, float], params: dict) -> list[dict]:
-    """One row per frozen scenario with its per-weather-zone conditions."""
+def _nan_to_none(v: float) -> float | None:
+    return None if v != v else float(v)
+
+
+def _scenario_rows(
+    snaps: dict[str, WeatherSnapshot],
+    wzones: dict[str, Zone],
+    hours: tuple[float, float],
+    params: dict,
+) -> list[dict]:
+    """One row per frozen scenario with its per-weather-zone conditions over the cruise."""
     rows = []
-    for sid, snap in load_scenarios().items():
+    for sid, snap in snaps.items():
         m = snap.manifest
         cond = zone_conditions(snap, wzones, hours, params)
         rows.append(
@@ -41,20 +51,38 @@ def _scenario_rows(wzones: dict[str, Zone], hours: tuple[float, float], params: 
                 "replay_t0": m["replay_t0"],
                 "fields_sha256": m["fields_sha256"],
                 "sources": list(REPLAY_SOURCES if snap.kind == "replay" else SYNTHETIC_SOURCES),
-                "conditions": [
-                    {
-                        "z": r.zone_id,
-                        "hs_max": None if r.hs_max != r.hs_max else float(r.hs_max),
-                        "wind_max": None if r.wind_max != r.wind_max else float(r.wind_max),
-                        "gust_max": None if r.gust_max != r.gust_max else float(r.gust_max),
-                        "hours": int(r.hours_hs_above_comf),
-                        "level": r.alert_level,
-                    }
-                    for r in cond.itertuples(index=False)
-                ],
+                "conditions": [_condition(r) for r in cond.itertuples(index=False)],
             }
         )
     return rows
+
+
+def _condition(r) -> dict:
+    """One zone_conditions row as Cypher parameters (NaN as null)."""
+    return {
+        "z": r.zone_id,
+        "hs_max": _nan_to_none(r.hs_max),
+        "wind_max": _nan_to_none(r.wind_max),
+        "gust_max": _nan_to_none(r.gust_max),
+        "hours": int(r.hours_hs_above_comf),
+        "level": r.alert_level,
+    }
+
+
+def _exposure(
+    snaps: dict[str, WeatherSnapshot],
+    crossed: dict[str, Zone],
+    window: tuple[float, float],
+    params: dict,
+) -> list[dict]:
+    """Worst weather of each crossed weather zone during the leg window, per scenario."""
+    if not crossed:
+        return []
+    return [
+        {**_condition(r), "sid": sid, "w0": float(window[0]), "w1": float(window[1])}
+        for sid, snap in snaps.items()
+        for r in zone_conditions(snap, crossed, window, params).itertuples(index=False)
+    ]
 
 
 def zone_crossings(line: LineString, zones: dict[str, Zone]) -> list[dict]:
@@ -78,23 +106,36 @@ def zone_crossings(line: LineString, zones: dict[str, Zone]) -> list[dict]:
     return out
 
 
-def _leg_rows(seed_dir: Path, g, zones: dict[str, Zone]) -> list[dict]:
-    """Geometry, sea length and zone crossings of each published leg (by seq).
+def _leg_rows(
+    seed_dir: Path,
+    g,
+    zones: dict[str, Zone],
+    snaps: dict[str, WeatherSnapshot],
+    params: dict,
+) -> list[dict]:
+    """Geometry, sea length, zone crossings and weather exposure of each published leg (by seq).
 
     Legs are the shortest sea routes that avoid the NOGO_ZONE lanes when that zone exists.
+    The exposure window of leg k is [dep_h of call k-1, arr_h of call k]; the last arrival is
+    not published, so that leg's window ends CRUISE_TAIL_H after its departure.
     """
     calls = load_itinerary(seed_dir)
     avoid = zones.get(NOGO_ZONE)
     rows = []
     for k in range(1, len(calls)):
-        sea_nm, line = route_geometry(g, calls[k - 1].port_id, calls[k].port_id, avoid=avoid)
+        dep, arr = calls[k - 1], calls[k]
+        sea_nm, line = route_geometry(g, dep.port_id, arr.port_id, avoid=avoid)
         crosses = zone_crossings(line, zones)
+        crossed = {c["z"]: zones[c["z"]] for c in crosses if zones[c["z"]].kind == "WeatherZone"}
+        w0 = dep.dep_h
+        w1 = arr.arr_h if arr.arr_h is not None else (None if w0 is None else w0 + CRUISE_TAIL_H)
         rows.append(
             {
                 "seq": k,
                 "wkt": shapely.to_wkt(line, rounding_precision=WKT_DECIMALS),
                 "sea_nm": float(sea_nm),
                 "crosses": crosses,
+                "exposure": [] if w0 is None else _exposure(snaps, crossed, (w0, w1), params),
             }
         )
     return rows
@@ -143,10 +184,12 @@ def collect_geo(seed_dir: Path, cfg: dict) -> dict:
     calls = load_itinerary(seed_dir)
     hours = (0, max(c.dep_h for c in calls if c.dep_h is not None) + CRUISE_TAIL_H)
     wzones = {z.id: z for z in zones.values() if z.kind == "WeatherZone"}
-    scenarios = _scenario_rows(wzones, hours, load_parameters(seed_dir))
+    params = load_parameters(seed_dir)
+    snaps = load_scenarios()
+    scenarios = _scenario_rows(snaps, wzones, hours, params)
     return {
         "scenarios": scenarios,
-        "legs_geo": _leg_rows(seed_dir, g, zones),
+        "legs_geo": _leg_rows(seed_dir, g, zones, snaps, params),
         "reg_zones": zone_rows["RegulatoryZone"],
         "weather_zones": zone_rows["WeatherZone"],
         "waypoints": [
@@ -241,9 +284,11 @@ def write_geo(tx: ManagedTransaction, d: dict) -> None:
 
 
 def write_leg_geo(tx: ManagedTransaction, d: dict, route_id: str) -> None:
-    """Set geometry and sea_nm on the published legs and link them to the zones they cross.
+    """Set geometry and sea_nm on the published legs, link them to the zones they cross
+    (CROSSES) and to the weather they meet there in each scenario (EXPOSURE).
 
-    Call right after the legs are created: CROSSES disappear with the legs (DETACH DELETE).
+    Call right after the legs are created: CROSSES and EXPOSURE disappear with the legs
+    (DETACH DELETE).
     """
     _run(
         tx,
@@ -252,6 +297,17 @@ def write_leg_geo(tx: ManagedTransaction, d: dict, route_id: str) -> None:
         "WITH l, r UNWIND r.crosses AS c "
         "MATCH (z) WHERE (z:RegulatoryZone OR z:WeatherZone) AND z.id = c.z "
         "MERGE (l)-[x:CROSSES]->(z) SET x.nm_inside = c.nm",
+        d["legs_geo"],
+        rid=route_id,
+    )
+    _run(
+        tx,
+        "UNWIND $rows AS r MATCH (:Route {id: $rid})-[:HAS_LEG]->(l:Leg {seq: r.seq}) "
+        "UNWIND r.exposure AS e MATCH (z:WeatherZone {id: e.z}) "
+        "MERGE (l)-[x:EXPOSURE {scenario_id: e.sid}]->(z) "
+        "SET x.hs_max = e.hs_max, x.wind_max = e.wind_max, x.gust_max = e.gust_max, "
+        "    x.hours_hs_above_comf = e.hours, x.alert_level = e.level, "
+        "    x.window_start_h = e.w0, x.window_end_h = e.w1",
         d["legs_geo"],
         rid=route_id,
     )

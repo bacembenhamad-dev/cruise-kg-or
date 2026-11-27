@@ -171,12 +171,15 @@ def sea_graph_export(driver: Driver) -> tuple[pd.DataFrame, pd.DataFrame]:
 def zones_crossed(driver: Driver, route_id: str, scenario_id: str) -> pd.DataFrame:
     """Q3 — regulatory and weather zones each leg crosses, with the scenario's weather alert.
 
+    Weather values are the leg's EXPOSURE in the scenario: the zone's worst weather during
+    that leg's window, not over the whole cruise (that overview is Scenario-[:CONDITIONS]).
+
     Returns:
         One row per (leg, zone) ordered by seq, zone_label, zone_id: seq, zone_id, zone_label
         ("RegulatoryZone"|"WeatherZone"), zone_type, nm_inside, binding (True when any
         regulation applying to the zone is binding; None for weather zones), regulations
-        (sorted ids; [] for weather zones), hs_max, wind_max, alert_level (the scenario's
-        CONDITIONS; None for regulatory zones).
+        (sorted ids; [] for weather zones), hs_max, wind_max, alert_level, window_start_h,
+        window_end_h (hours from T0 of the leg window; all five None for regulatory zones).
 
     Raises:
         ValueError: if no Scenario has this id.
@@ -190,14 +193,15 @@ def zones_crossed(driver: Driver, route_id: str, scenario_id: str) -> pd.DataFra
         "MATCH (:Route {id: $rid})-[:HAS_LEG]->(l:Leg)-[c:CROSSES]->(z) "
         "WHERE z:RegulatoryZone OR z:WeatherZone "
         "OPTIONAL MATCH (g:Regulation)-[:APPLIES_TO]->(z) "
-        "OPTIONAL MATCH (:Scenario {id: $sid})-[k:CONDITIONS]->(z) "
+        "OPTIONAL MATCH (l)-[k:EXPOSURE {scenario_id: $sid}]->(z) "
         "WITH l, c, z, k, collect(CASE WHEN g IS NULL THEN null "
         "                         ELSE {id: g.id, binding: g.binding} END) AS regs "
         "RETURN l.seq AS seq, z.id AS zone_id, "
         "       CASE WHEN z:RegulatoryZone THEN 'RegulatoryZone' ELSE 'WeatherZone' END "
         "         AS zone_label, "
         "       z.type AS zone_type, c.nm_inside AS nm_inside, regs, "
-        "       k.hs_max AS hs_max, k.wind_max AS wind_max, k.alert_level AS alert_level "
+        "       k.hs_max AS hs_max, k.wind_max AS wind_max, k.alert_level AS alert_level, "
+        "       k.window_start_h AS window_start_h, k.window_end_h AS window_end_h "
         "ORDER BY seq, zone_label, zone_id",
         rid=route_id,
         sid=scenario_id,
@@ -217,13 +221,15 @@ def zones_crossed(driver: Driver, route_id: str, scenario_id: str) -> pd.DataFra
                 "hs_max": None if reg else r["hs_max"],
                 "wind_max": None if reg else r["wind_max"],
                 "alert_level": None if reg else r["alert_level"],
+                "window_start_h": None if reg else r["window_start_h"],
+                "window_end_h": None if reg else r["window_end_h"],
             }
         )
     cols = ["seq", "zone_id", "zone_label", "zone_type", "nm_inside", "binding", "regulations"]
-    cols += ["hs_max", "wind_max", "alert_level"]
+    weather = ["hs_max", "wind_max", "alert_level", "window_start_h", "window_end_h"]
     if not out:
-        return pd.DataFrame(columns=cols)
-    return _frame(out, nullable=("binding", "hs_max", "wind_max", "alert_level"))
+        return pd.DataFrame(columns=cols + weather)
+    return _frame(out, nullable=("binding", *weather))
 
 
 def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:
