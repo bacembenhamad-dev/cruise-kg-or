@@ -1,0 +1,128 @@
+# Regulations that touch the reference cruise (spec §2.1). applies_to lists Port ids or zone ids
+# (zones become RegulatoryZone nodes in P3). params holds rule-specific values.
+
+- id: MED_SOX_ECA
+  instrument: "MARPOL Annex VI reg. 14, MEPC.361(79)"
+  kind: emission
+  binding: true
+  min_gt: null
+  applies_to: [MED]
+  in_force_from: "2025-05-01"
+  params: {sulphur_max_pct: 0.10, nox_eca: false}
+  source_id: IMO_MEPC361
+
+- id: EU_ETS
+  instrument: "Directive 2003/87/EC as amended by (EU) 2023/959, art. 3ga-3gb"
+  kind: carbon
+  binding: true
+  min_gt: 5000
+  applies_to: []
+  in_force_from: "2024-01-01"
+  coverage_intra: 1.0
+  coverage_extra: 0.5
+  coverage_berth_eu: 1.0
+  coverage_berth_non_eu: 0.0
+  phase_in: {2024: 0.4, 2025: 0.7, 2026: 1.0}
+  params: {surrender_deadline: "30 September N+1", excess_penalty_eur_per_t: 100}
+  source_id: EU_2023_959
+  other_source_ids: [EU_FAQ_ETS, EMSA_MRV_FAQ]
+
+- id: FUELEU
+  instrument: "Regulation (EU) 2023/1805 (FuelEU Maritime)"
+  kind: carbon
+  binding: true
+  min_gt: 5000
+  applies_to: []
+  in_force_from: "2025-01-01"
+  coverage_intra: 1.0
+  coverage_extra: 0.5
+  coverage_berth_eu: 1.0
+  coverage_berth_non_eu: 0.0
+  params:
+    annual: true
+    reference_gco2e_per_mj: 91.16
+    target_gco2e_per_mj_2025: 89.34
+    target_gco2e_per_mj_2030: 85.69
+    penalty_eur_per_t_vlsfo_eq: 2400
+    shore_power_mandatory_from: "2030-01-01"
+  source_id: EU_2023_1805
+
+- id: NWMED_PSSA
+  instrument: "MEPC.380(80), North-Western Mediterranean PSSA (incl. Pelagos)"
+  kind: advisory
+  binding: false
+  min_gt: 300
+  applies_to: [NWMED_PSSA]
+  in_force_from: "2023-07-07"
+  params: {speed_advice_kn: [10, 13], trigger: "cetaceans detected or reported"}
+  source_id: IMO_MEPC380
+
+- id: BONIFACIO_BONIFREP
+  instrument: "MEPC.204(62), Strait of Bonifacio PSSA"
+  kind: reporting
+  binding: true
+  min_gt: 300
+  applies_to: [BONIFACIO_STRAIT]
+  in_force_from: "2011-07-15"
+  params: {pilotage: "recommended"}
+  source_id: IMO_MEPC204
+
+- id: FR_OPENLOOP_3NM
+  instrument: "Division 213, art. 213-6.04 par. 5"
+  kind: emission
+  binding: true
+  min_gt: null
+  applies_to: [FR_3NM]
+  in_force_from: "2022-01-01"
+  params: {open_loop_banned_within_nm: 3}
+  source_id: FR_D213
+
+- id: ES_BCN_OPENLOOP
+  instrument: "Barcelona port ordinance, BOE-A-2024-18899"
+  kind: emission
+  binding: true
+  min_gt: null
+  applies_to: [BCN]
+  in_force_from: "2024-10-10"
+  params: {open_loop_banned: "at berth (and Zone II and manoeuvres under the SECA)"}
+  source_id: BOE_2024_18899
+
+- id: ES_PMI_OPENLOOP
+  instrument: "Balearic ports water-quality ordinance, BOE-A-2025-5158"
+  kind: emission
+  binding: true
+  min_gt: null
+  applies_to: [PMI]
+  in_force_from: "2025-03-15"
+  params: {open_loop_banned: "port service waters (closed mode mandatory)"}
+  source_id: BOE_2025_5158
+
+- id: ES_RD1006_SCRUBBER
+  instrument: "Real Decreto 1006/2026"
+  kind: emission
+  binding: true
+  min_gt: null
+  applies_to: [BCN, PMI]
+  in_force_from: "2027-07-01"
+  params: {scrubber_discharge_banned: "any mode, ports, internal waters and anchorages"}
+  source_id: BOE_2026_24302
+
+- id: IT_MPA_2NM
+  instrument: "Decreto interministeriale 2 marzo 2012 (Clini-Passera)"
+  kind: access
+  binding: true
+  min_gt: 500
+  applies_to: [IT_MPA]
+  in_force_from: "2012-03-02"
+  params: {no_go_buffer_nm: 2}
+  source_id: IT_DM_20120302
+
+- id: BCN_CRUISE_TAX
+  instrument: "Llei 2/2026 (Catalonia)"
+  kind: fiscal
+  binding: true
+  min_gt: null
+  applies_to: [BCN]
+  in_force_from: "2026-04-01"
+  params: {eur_per_pax_le_12h: 6, eur_per_pax_gt_12h: 4, confidence: medium}
+  source_id: BOE_2026_6642
