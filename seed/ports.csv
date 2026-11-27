@@ -1,0 +1,19 @@
+id,name,country,eu,lat,lon,tender_only,source_id,tender_source_id
+MRS,Marseille,FR,true,43.3194,5.3547,false,NGA_PUB151,
+BCN,Barcelona,ES,true,41.3667,2.1833,false,NGA_PUB151,
+LGO,La Goulette (Tunis),TN,false,36.811,10.305,false,CRUISEMAPPER_LGO,
+PMO,Palermo,IT,true,38.1286,13.37,false,NGA_PUB151,
+NAP,Naples,IT,true,40.8386,14.2722,false,NGA_PUB151,
+LIV,Livorno,IT,true,43.5517,10.2958,false,NGA_PUB151,
+GOA,Genoa,IT,true,44.3978,8.9222,false,NGA_PUB151,
+PMI,Palma,ES,true,39.5644,2.6381,false,NGA_PUB151,
+CIV,Civitavecchia,IT,true,42.0933,11.7875,false,NGA_PUB151,
+MSN,Messina,IT,true,38.1911,15.5622,false,NGA_PUB151,
+VLT,Valletta,MT,true,35.8917,14.5144,false,NGA_PUB151,
+CAG,Cagliari,IT,true,39.2083,9.1083,false,NGA_PUB151,
+AJA,Ajaccio,FR,true,41.9278,8.7519,false,NGA_PUB151,
+SPE,La Spezia,IT,true,44.0925,9.825,false,NGA_PUB151,
+PRF,Portofino,IT,true,44.3039,9.2078,true,WIKI_PORTOFINO,PORTOFINO_ORD138
+BON,Bonifacio,FR,true,41.3868,9.1569,false,WIKI_BONIFACIO,
+VFR,Villefranche-sur-Mer,FR,true,43.705,7.3125,true,WIKI_VILLEFRANCHE,CRUISEMAPPER_NICE
+CEQ,Cannes,FR,true,43.5513,7.0128,true,WIKI_CANNES,CRUISEMAPPER_CANNES

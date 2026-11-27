@@ -1,0 +1,15 @@
+# MSC Meraviglia — reference vessel (spec §2.2). Primary source: Bureau Veritas.
+imo: 9760512
+name: MSC Meraviglia
+loa_m: 315.83        # BV Fleet via Wikipedia; MSC press 315.2
+beam_m: 43.0
+draft_m: 8.75        # BV; other sources 8.50-9.0 (minor conflict)
+gt: 171598
+pax_double: 4488
+pax_max: 5714        # BV; MSC says 5,700
+v_service_kn: 21.8
+v_max_kn: 22.7
+egcs: true           # scrubbers fitted (BV EGCS-Scrubber notation); open/closed/hybrid NOT VERIFIED
+shore_power: true
+source_id: BV_MERAVIGLIA
+other_source_ids: [WIKI_MERAVIGLIA, CRUISEMAPPER_MERAVIGLIA]
