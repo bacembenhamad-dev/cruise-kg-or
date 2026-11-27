@@ -126,5 +126,6 @@ dropped_points:
 - - 44.5
   - 16.5
 dropped_points_n: 45
-rebuilt_at: '2026-11-27T15:40:03Z'
+rebuilt_at: '2026-11-27T18:22:00Z'
 fields_sha256: f8e311913537fe3666ea85f3e76a48dab248f4ffec93373e5cdd691f432ec5f4
+manifest_sha256: d563f1fbd33083e35f4dd84d7bb9ad981963f788c1dca6d3c7f0d0efd5e9039d

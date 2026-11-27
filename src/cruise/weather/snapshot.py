@@ -22,6 +22,18 @@ UNITS = {
 _FIELDS_FILE = "fields.npz"
 _MANIFEST_FILE = "manifest.yaml"
 _COORD_KEYS = ("returned_lat", "returned_lon")
+_CHECKSUM_KEYS = ("manifest_sha256", "fields_sha256")
+KINDS = ("replay", "synthetic")
+_REQUIRED_KEYS = (
+    "scenario_id",
+    "kind",
+    "window_start",
+    "window_end",
+    "replay_t0",
+    "n_points",
+    "variables",
+    *_CHECKSUM_KEYS,
+)
 _H = np.timedelta64(1, "h")
 
 
@@ -64,12 +76,32 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def manifest_sha256(manifest: dict) -> str:
+    """sha256 of the manifest content, its two checksum keys left out.
+
+    Canonical form: `yaml.safe_dump(m, sort_keys=True, allow_unicode=True)` of the YAML-level
+    manifest (as read back from manifest.yaml) without `manifest_sha256` and `fields_sha256`.
+    """
+    body = {k: v for k, v in manifest.items() if k not in _CHECKSUM_KEYS}
+    text = yaml.safe_dump(body, sort_keys=True, allow_unicode=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _iso(t: np.datetime64) -> str:
     return str(np.datetime64(t, "h")) + ":00"
 
 
 def write_snapshot(snap: WeatherSnapshot, out_dir: Path) -> Path:
-    """Write fields.npz + manifest.yaml (with the sha256 of the exact npz bytes)."""
+    """Write fields.npz + manifest.yaml.
+
+    The manifest carries `fields_sha256` (the exact npz bytes) and `manifest_sha256` (its own
+    content, see `manifest_sha256`).
+
+    Raises:
+        SnapshotError: if `snap.kind` is not "replay" or "synthetic".
+    """
+    if snap.kind not in KINDS:
+        raise SnapshotError(f"{snap.scenario_id}: kind {snap.kind!r} not in {KINDS}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     meta = dict(snap.manifest)
@@ -86,7 +118,7 @@ def write_snapshot(snap: WeatherSnapshot, out_dir: Path) -> Path:
         **snap.fields,
     )
     units = meta.pop("units", {})
-    for derived in ("fields_sha256", "variables"):
+    for derived in (*_CHECKSUM_KEYS, "variables"):
         meta.pop(derived, None)
     manifest = {
         "scenario_id": snap.scenario_id,
@@ -106,42 +138,80 @@ def write_snapshot(snap: WeatherSnapshot, out_dir: Path) -> Path:
     for k in ("scenario_id", "kind", "window_start", "window_end", "replay_t0", "n_points"):
         meta.pop(k, None)
     manifest.update(meta)
+    manifest = yaml.safe_load(yaml.safe_dump(manifest, sort_keys=False))  # as read back
     manifest["fields_sha256"] = _sha256(out / _FIELDS_FILE)
+    manifest["manifest_sha256"] = manifest_sha256(manifest)
     (out / _MANIFEST_FILE).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     return out
 
 
+def _read_manifest(mpath: Path) -> dict:
+    """The YAML-level manifest, checked against its own sha256 and for the required keys."""
+    try:
+        manifest = yaml.safe_load(mpath.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, UnicodeDecodeError) as e:
+        raise SnapshotError(f"{mpath}: not readable YAML ({e})") from e
+    if not isinstance(manifest, dict):
+        raise SnapshotError(f"{mpath}: not a mapping")
+    if "manifest_sha256" not in manifest:
+        raise SnapshotError(f"{mpath}: no manifest sha256 (written before integrity checks)")
+    if manifest_sha256(manifest) != manifest["manifest_sha256"]:
+        raise SnapshotError(f"{mpath}: manifest sha256 does not match its content (file edited)")
+    missing = [k for k in _REQUIRED_KEYS if k not in manifest]
+    if missing:
+        raise SnapshotError(f"{mpath}: keys missing from manifest: {missing}")
+    if manifest["kind"] not in KINDS:
+        raise SnapshotError(f"{mpath}: kind {manifest['kind']!r} not in {KINDS}")
+    return manifest
+
+
 def load_snapshot(out_dir: Path) -> WeatherSnapshot:
-    """Load a snapshot, verifying the npz checksum before reading it.
+    """Load a snapshot, verifying both checksums before reading the fields.
 
     Raises:
-        SnapshotError: if files are missing or the sha256 does not match the manifest.
+        SnapshotError: if files are missing, the manifest or the npz changed since they were
+            written (sha256), the manifest is malformed (missing keys, unknown kind, bad
+            values) or disagrees with the npz (window, number of points, variables).
     """
     out = Path(out_dir)
     mpath, npath = out / _MANIFEST_FILE, out / _FIELDS_FILE
     if not mpath.exists() or not npath.exists():
         raise SnapshotError(f"snapshot incomplete or missing: {out}")
-    manifest = yaml.safe_load(mpath.read_text(encoding="utf-8"))
-    if _sha256(npath) != manifest.get("fields_sha256"):
+    manifest = _read_manifest(mpath)
+    if _sha256(npath) != manifest["fields_sha256"]:
         raise SnapshotError(f"{npath}: sha256 does not match manifest (file changed)")
     with np.load(npath, allow_pickle=False) as z:
         data = {k: z[k] for k in z.files}
-    manifest.update({k: data.pop(k) for k in _COORD_KEYS if k in data})
-    times = data.pop("times").astype("datetime64[h]")
-    lat, lon = data.pop("lat"), data.pop("lon")
-    missing = [v for v in manifest["variables"] if v not in data]
-    if missing:
-        raise SnapshotError(f"{npath}: variables missing from npz: {missing}")
-    return WeatherSnapshot(
-        scenario_id=manifest["scenario_id"],
-        kind=manifest["kind"],
-        times=times,
-        lat=lat,
-        lon=lon,
-        fields={v: data[v] for v in manifest["variables"]},
-        replay_t0=np.datetime64(manifest["replay_t0"], "h"),
-        manifest=manifest,
-    )
+    try:
+        times = data.pop("times").astype("datetime64[h]")
+        lat, lon = data.pop("lat"), data.pop("lon")
+        coords = {k: data.pop(k) for k in _COORD_KEYS if k in data}
+        for key, t in (("window_start", times[0]), ("window_end", times[-1])):
+            if manifest[key] != _iso(t):
+                raise SnapshotError(f"{mpath}: {key} {manifest[key]!r} != npz time {_iso(t)}")
+        if manifest["n_points"] != len(lat):
+            raise SnapshotError(f"{mpath}: n_points {manifest['n_points']} != npz {len(lat)}")
+        variables = list(manifest["variables"])
+        missing = [v for v in variables if v not in data]
+        if missing:
+            raise SnapshotError(f"{npath}: variables missing from npz: {missing}")
+        try:
+            replay_t0 = np.datetime64(manifest["replay_t0"], "h")
+        except (ValueError, TypeError) as e:
+            raise SnapshotError(f"{mpath}: bad replay_t0 {manifest['replay_t0']!r}") from e
+        snap = WeatherSnapshot(
+            scenario_id=str(manifest["scenario_id"]),
+            kind=manifest["kind"],
+            times=times,
+            lat=lat,
+            lon=lon,
+            fields={v: data[v] for v in variables},
+            replay_t0=replay_t0,
+            manifest={**manifest, **coords},
+        )
+    except (KeyError, AttributeError, TypeError, ValueError, IndexError) as e:
+        raise SnapshotError(f"{out}: malformed snapshot ({type(e).__name__}: {e})") from e
+    return snap
 
 
 def load_scenarios(root: Path = Path("scenarios/weather")) -> dict[str, WeatherSnapshot]:
