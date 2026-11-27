@@ -22,6 +22,7 @@ from cruise.data.fleet import (
 from cruise.data.regulations import load_regulations
 from cruise.data.seed_files import SEED_DIR, load_sources, read_seed_csv
 from cruise.kg.driver import apply_schema, get_driver
+from cruise.kg.seed_geo import collect_geo, write_geo
 
 ROUTE_ID = "MSC-MERAVIGLIA-2026-07-20"
 # (label, key) of seed-owned nodes (flagged seeded = true); those whose key left seed/ are
@@ -32,6 +33,9 @@ SEEDED_NODES = (
     ("Port", "id"),
     ("PortConstraint", "id"),
     ("Regulation", "id"),
+    ("RegulatoryZone", "id"),
+    ("WeatherZone", "id"),
+    ("Waypoint", "id"),
 )
 
 
@@ -105,13 +109,13 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
         rid=route_id,
     )
     tx.run(
-        "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO]->(b) "
-        "WHERE a.seeded AND b.seeded DELETE x"
+        "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO"
+        "|SEA_LANE|ACCESS|IN_ZONE]->(b) WHERE a.seeded AND b.seeded DELETE x"
     )
     for label, key in SEEDED_NODES:  # fixed internal names, not user input
         tx.run(
             f"MATCH (n:{label}) WHERE n.seeded AND NOT n.{key} IN $keys DETACH DELETE n",
-            keys=d["keys"][label],
+            keys=d["keys"][label] if label in d["keys"] else d["geo"]["keys"][label],
         )
 
     tx.run(
@@ -158,6 +162,7 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
         "MATCH (g:Regulation {id: r.id}), (p:Port {id: pid}) MERGE (g)-[:APPLIES_TO]->(p)",
         rows=d["regulations"],
     )
+    write_geo(tx, d["geo"])
     tx.run(
         "MATCH (s:Ship {imo: $imo}), (g:Regulation) "
         "WHERE (g.min_gt IS NULL OR s.gt >= g.min_gt) "
@@ -200,7 +205,11 @@ def node_counts(driver: Driver) -> dict[str, int]:
 
 
 def seed_graph(
-    driver: Driver, seed_dir: Path = SEED_DIR, year: int = 2026, route_id: str = ROUTE_ID
+    driver: Driver,
+    seed_dir: Path = SEED_DIR,
+    year: int = 2026,
+    route_id: str = ROUTE_ID,
+    cfg: dict | None = None,
 ) -> dict[str, int]:
     """Apply the schema, load seed/ in one transaction and return node counts per label.
 
@@ -208,6 +217,7 @@ def seed_graph(
     rule is in force in `year`.
     """
     data = _collect(Path(seed_dir), route_id)
+    data["geo"] = collect_geo(Path(seed_dir), cfg or load_config())
     apply_schema(driver)
     with driver.session() as session:
         session.execute_write(_write, data, route_id, year)
@@ -220,7 +230,11 @@ def main() -> None:
     drv = get_driver()
     try:
         counts = seed_graph(
-            drv, Path(cfg["paths"]["seed"]), cfg["itinerary"]["year"], cfg["itinerary"]["id"]
+            drv,
+            Path(cfg["paths"]["seed"]),
+            cfg["itinerary"]["year"],
+            cfg["itinerary"]["id"],
+            cfg,
         )
     finally:
         drv.close()

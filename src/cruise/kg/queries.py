@@ -136,6 +136,38 @@ def port_windows(driver: Driver, route_id: str) -> pd.DataFrame:
     return _frame(calls, nullable=("arr_h", "dep_h"))
 
 
+def sea_graph_export(driver: Driver) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Q4 — the sea graph as stored: grid waypoints plus port nodes, lanes and access links.
+
+    Returns:
+        nodes: id, lat, lon, kind ("grid"|"port"), zones (sorted list of zone ids, [] for ports).
+        edges: a, b, nm, kind ("lane"|"access"); each stored relationship once (access: a = port).
+    """
+    wp, _, _ = driver.execute_query(
+        "MATCH (w:Waypoint) "
+        "RETURN w.id AS id, w.location.latitude AS lat, w.location.longitude AS lon, "
+        "       'grid' AS kind, [(w)-[:IN_ZONE]->(z) | z.id] AS zones"
+    )
+    ports, _, _ = driver.execute_query(
+        "MATCH (p:Port)-[:ACCESS]->() WITH DISTINCT p "
+        "RETURN p.id AS id, p.location.latitude AS lat, p.location.longitude AS lon, "
+        "       'port' AS kind, [] AS zones"
+    )
+    nodes = [{**dict(r), "zones": sorted(r["zones"])} for r in [*wp, *ports]]
+    lanes, _, _ = driver.execute_query(
+        "MATCH (a:Waypoint)-[l:SEA_LANE]->(b:Waypoint) "
+        "RETURN a.id AS a, b.id AS b, l.nm AS nm, 'lane' AS kind"
+    )
+    access, _, _ = driver.execute_query(
+        "MATCH (a:Port)-[l:ACCESS]->(b:Waypoint) "
+        "RETURN a.id AS a, b.id AS b, l.nm AS nm, 'access' AS kind"
+    )
+    return (
+        pd.DataFrame(nodes, columns=["id", "lat", "lon", "kind", "zones"]),
+        pd.DataFrame([dict(r) for r in [*lanes, *access]], columns=["a", "b", "nm", "kind"]),
+    )
+
+
 def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:
     """Q7 — sources behind a node and its port constraints.
 
