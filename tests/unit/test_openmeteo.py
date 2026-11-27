@@ -68,3 +68,59 @@ def test_fetch_json_surfaces_400_reason(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     with pytest.raises(OpenMeteoError, match="Invalid value"):
         fetch_json("https://example.invalid/x", retries=3)
+
+
+def _http_error(code):
+    return urllib.error.HTTPError("u", code, "x", {}, BytesIO(b"{}"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("exc", [_http_error(429), _http_error(503), urllib.error.URLError("down")])
+def test_fetch_json_retries_then_raises(monkeypatch, exc):
+    calls, sleeps = [], []
+
+    def fake(req, timeout):
+        calls.append(1)
+        raise exc
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    with pytest.raises(OpenMeteoError, match="3 attempts"):
+        fetch_json("https://example.invalid/x", retries=3)
+    assert len(calls) == 3 and sleeps == [2.0, 4.0]
+
+
+@pytest.mark.unit
+def test_fetch_json_recovers_after_transient_error(monkeypatch):
+    class Resp(BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    seq = [_http_error(500), Resp(b'{"ok": 1}')]
+
+    def fake(req, timeout):
+        item = seq.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert fetch_json("https://example.invalid/x") == {"ok": 1}
+
+
+@pytest.mark.unit
+def test_fetch_json_400_does_not_retry(monkeypatch):
+    calls = []
+
+    def fake(req, timeout):
+        calls.append(1)
+        raise _http_error(400)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    with pytest.raises(OpenMeteoError):
+        fetch_json("https://example.invalid/x")
+    assert len(calls) == 1

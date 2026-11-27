@@ -145,15 +145,13 @@ def load_snapshot(out_dir: Path) -> WeatherSnapshot:
 
 
 def index_at(snap: WeatherSnapshot, hour_from_t0: float) -> int:
-    """Time index of `replay_t0 + hour_from_t0`; never clamps, never interpolates.
+    """Nearest time index of `replay_t0 + hour_from_t0`; never clamps, never interpolates.
 
     Raises:
-        SnapshotError: outside [0, len(times)) or not on the hourly grid (1e-6 h).
+        SnapshotError: if the rounded index is outside [0, len(times)).
     """
     offset = (np.datetime64(snap.replay_t0, "h") - snap.times[0]) / _H + float(hour_from_t0)
     idx = int(round(offset))
-    if abs(offset - idx) > 1e-6:
-        raise SnapshotError(f"hour {hour_from_t0} is not on the hourly grid of the snapshot")
     if not 0 <= idx < len(snap.times):
         raise SnapshotError(
             f"hour {hour_from_t0} (index {idx}) outside the snapshot window of {len(snap.times)} h"

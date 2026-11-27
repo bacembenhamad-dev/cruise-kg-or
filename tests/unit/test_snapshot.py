@@ -53,8 +53,9 @@ def test_index_at_offset_and_off_grid():
     snap = _calm()
     snap2 = type(snap)(**{**snap.__dict__, "replay_t0": T0 + np.timedelta64(5, "h")})
     assert index_at(snap2, 3) == 8
-    with pytest.raises(SnapshotError, match="grid"):
-        index_at(snap, 0.5)
+    assert index_at(snap, 0.4) == 0 and index_at(snap, 0.6) == 1
+    with pytest.raises(SnapshotError):
+        index_at(snap, 47.6)
 
 
 @pytest.mark.unit
@@ -62,3 +63,17 @@ def test_lattice_is_sea_only(land):
     lat, lon = weather_lattice(land, BBOX, 0.5)
     assert 250 <= len(lat) <= 550 and not any(land.contains(Point(x, y)) for x, y in zip(lon, lat))
     assert lon.min() >= BBOX[0] and lat.max() <= BBOX[3]
+
+
+@pytest.mark.unit
+def test_returned_coords_round_trip_and_default(tmp_path):
+    snap = _calm()
+    ret = {"returned_lat": np.array([42.0417]), "returned_lon": np.array([4.625])}
+    snap = type(snap)(**{**snap.__dict__, "manifest": {**snap.manifest, **ret}})
+    out = write_snapshot(snap, tmp_path / "a")
+    back = load_snapshot(out)
+    assert back.manifest["returned_lat"][0] == pytest.approx(42.0417)
+    assert back.manifest["returned_lon"][0] == pytest.approx(4.625)
+    assert "returned_lat" not in (out / "manifest.yaml").read_text(encoding="utf-8")
+    dflt = load_snapshot(write_snapshot(_calm(), tmp_path / "b"))
+    assert np.array_equal(dflt.manifest["returned_lat"], dflt.lat)
