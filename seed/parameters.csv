@@ -1,0 +1,15 @@
+name,value,unit,source_id,reference_date,status,uncertainty
+k_prop,0.003283,MW/kn^3,WIKI_MERAVIGLIA,2026-11-27,calculated,"±20% (38.4 MW pod power at 22.7 kn, cube law)"
+n_exp,3,-,MAN_PROPULSION,2026-11-27,assumed,"sensitivity {2.4; 3.5}"
+p_hotel_mw,12,MW,RADONJA_2019,2026-11-27,assumed,±30%
+sfoc_t_per_mwh,0.21,t/MWh,RADONJA_2019,2026-11-27,assumed,±5%
+cf_hfo,3.114,tCO2/t,IMO_MEPC364,2022-12-16,verified,
+cf_lfo,3.151,tCO2/t,IMO_MEPC364,2022-12-16,verified,
+cf_mgo,3.206,tCO2/t,IMO_MEPC364,2022-12-16,verified,
+price_ifo380_usd,836.5,USD/t,SHIPBUNKER_G20_20261026,2026-10-26,verified,±10%
+price_vlsfo_usd,935.5,USD/t,SHIPBUNKER_G20_20261026,2026-10-26,verified,±10%
+price_mgo_usd,1559.5,USD/t,SHIPBUNKER_G20_20261026,2026-10-26,verified,±10%
+eua_eur,90,EUR/tCO2,ICE_EUA_202611,2026-11-13,verified,sweep 0-150
+h_safe_m,5,m,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
+h_comf_m,2.5,m,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
+w_safe_kn,45,kn,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
