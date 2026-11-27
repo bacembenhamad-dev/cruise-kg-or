@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int check-clean seed weather shell
+.PHONY: build up down lock lint format test test-int check-clean seed weather map shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -38,6 +38,9 @@ seed:       ## load seed/ into Neo4j
 
 weather:    ## fetch and freeze one weather scenario (network): make weather SCENARIO=jul_2025
 	$(DEV) uv run python -m cruise.weather.fetch $(SCENARIO)
+
+map:        ## Hs map html: make map SCENARIO=mistral_2025_03 HOUR=6
+	$(DEV) uv run python -m cruise.viz.maps $(SCENARIO) $(HOUR)
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash

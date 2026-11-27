@@ -68,3 +68,12 @@ def params():
     from cruise.data.seed_files import load_parameters
 
     return load_parameters()
+
+
+@pytest.fixture(scope="session")
+def legs(sea_graph):
+    """The six published legs as (lon, lat) LineStrings."""
+    from cruise.data.sea_graph import route_geometry
+    from tests.constants import LEGS
+
+    return [route_geometry(sea_graph, a, b)[1] for a, b in LEGS]

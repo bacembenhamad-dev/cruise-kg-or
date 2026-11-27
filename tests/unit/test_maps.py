@@ -1,0 +1,39 @@
+import numpy as np
+import pytest
+
+from cruise.viz.maps import hs_map
+from cruise.weather.snapshot import SnapshotError, index_at
+
+
+@pytest.mark.unit
+def test_map_traces(scen, legs):
+    fig = hs_map(scen["mistral_2025_03"], 6, legs)
+    names = [t.name for t in fig.data]
+    assert names[0] == "Hs (m)" and sum(n.startswith("Leg ") for n in names) == 6
+    assert names[1:] == [f"Leg {n}" for n in range(1, 7)]
+
+
+@pytest.mark.unit
+def test_map_outside_window_raises(scen, legs):
+    with pytest.raises(SnapshotError):
+        hs_map(scen["calm"], 10_000, legs)
+
+
+@pytest.mark.unit
+def test_map_marker_values_and_nan_dropped(scen, legs):
+    snap = scen["mistral_2025_03"]
+    hs = snap.fields["wave_height"][index_at(snap, 6)]
+    fig = hs_map(snap, 6, legs)
+    marker = fig.data[0]
+    assert len(marker.marker.color) == int(np.isfinite(hs).sum())
+    assert np.all(np.isfinite(marker.marker.color))
+    assert (marker.marker.cmin, marker.marker.cmax) == (0, 7)
+    assert fig.layout.geo.projection.type == "mercator"
+
+
+@pytest.mark.unit
+def test_map_zones_are_optional_extra_traces(scen, legs, zones):
+    snap = scen["mistral_2025_03"]
+    fig = hs_map(snap, 6, legs, zones)
+    assert [t.name for t in fig.data][7:] == list(zones)
+    assert len(hs_map(snap, 6, legs).data) == 7
