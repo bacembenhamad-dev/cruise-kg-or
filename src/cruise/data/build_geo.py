@@ -1,7 +1,7 @@
 """Build the committed land masks from Natural Earth (run once: python -m cruise.data.build_geo).
 
 Downloads ne_10m_land, ne_10m_minor_islands and ne_10m_admin_0_countries (v5.1.1, public
-domain) into data/cache/raw/, clips them to the sea_graph bbox and writes
+domain) into data/cache/raw/, clips them to the sea_graph bbox grown by MARGIN_DEG and writes
 seed/geo/land_wmed.geojson (land + minor islands) and seed/geo/france_wmed.geojson.
 """
 
@@ -24,6 +24,7 @@ from cruise.data.seed_files import SEED_DIR
 BASE_URL = "https://naciscdn.org/naturalearth/10m"
 RAW_DIR = Path("data/cache/raw")
 SIMPLIFY_DEG = 0.0  # raise (<= 0.001) only if a GeoJSON exceeds 3 MB
+MARGIN_DEG = 1.0  # land past the bbox edge, so edge grid points fall inside land, not on its border
 
 BBox = tuple[float, float, float, float]
 
@@ -95,7 +96,13 @@ def _write_geojson(geom: BaseGeometry, path: Path, name: str) -> None:
 
 def build(seed_dir: Path = SEED_DIR, raw_dir: Path = RAW_DIR) -> None:
     """Download Natural Earth, clip to the sea_graph bbox and write the two GeoJSON files."""
-    bbox: BBox = tuple(load_config()["sea_graph"]["bbox"])
+    sea_bbox: BBox = tuple(load_config()["sea_graph"]["bbox"])
+    bbox = (
+        sea_bbox[0] - MARGIN_DEG,
+        sea_bbox[1] - MARGIN_DEG,
+        sea_bbox[2] + MARGIN_DEG,
+        sea_bbox[3] + MARGIN_DEG,
+    )
     land_shapes = _read_shapes(_download("physical", "ne_10m_land", raw_dir), bbox)
     land_shapes += _read_shapes(_download("physical", "ne_10m_minor_islands", raw_dir), bbox)
     france_shapes = _read_shapes(

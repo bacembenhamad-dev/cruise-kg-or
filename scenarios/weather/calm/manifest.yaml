@@ -4,7 +4,7 @@ window_start: 2026-07-20T17:00
 window_end: 2026-07-28T16:00
 replay_t0: 2026-07-20T17:00
 lattice_deg: 0.5
-n_points: 459
+n_points: 414
 variables:
   wave_height: m
   wave_direction: deg
@@ -18,4 +18,4 @@ models: {}
 retrieved_at: null
 raw_sha256: {}
 attribution: synthetic, no external data
-fields_sha256: 615ff66e2c8761a40d08a0130eed55d9eaceafc9214fb58996578b735ddfb207
+fields_sha256: d4e6f7303bf7dc3b1f11903debf1621b0e78030b11af3009d9df0ecde73257e7

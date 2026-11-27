@@ -67,3 +67,14 @@ def test_spe_needs_its_clearance_override(land):
         build_sea_graph(*args, s["port_clearance_nm"], {})
     g = build_sea_graph(*args, s["port_clearance_nm"], s["port_clearance_overrides_nm"])
     assert "SPE" in g.index
+
+
+@pytest.mark.unit
+def test_land_mask_reaches_past_the_bbox_edge(land, sea_graph):
+    import shapely
+
+    # Algeria on the bottom edge, Spain on the west edge: the mask must contain, not border, them.
+    for lon, lat in [(5.0, 35.0), (3.0, 35.0), (-0.5, 40.0)]:
+        assert land.contains(Point(lon, lat))
+    grid = sea_graph.kind == "grid"
+    assert not shapely.contains_xy(land, sea_graph.lon[grid], sea_graph.lat[grid]).any()
