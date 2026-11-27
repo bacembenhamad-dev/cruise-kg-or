@@ -1,0 +1,163 @@
+"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q5, Q7)."""
+
+import pandas as pd
+from neo4j import Driver
+
+# Order of the conservative checks; the first failure becomes the `reason`.
+CHECKS = ("longueur", "tirant d'eau", "profondeur", "plafond passagers", "mouillage seulement")
+PROVENANCE_KEYS = {
+    "Ship": "imo",
+    "Port": "id",
+    "PortConstraint": "id",
+    "Regulation": "id",
+    "Route": "id",
+    "Leg": "id",
+}
+
+
+def _frame(records: list[dict], nullable: tuple[str, ...]) -> pd.DataFrame:
+    """DataFrame keeping None (not NaN) in the `nullable` columns."""
+    df = pd.DataFrame(records)
+    for col in nullable:
+        df[col] = pd.Series([r[col] for r in records], dtype=object)
+    return df
+
+
+def _first_failure(
+    ship: dict, tender_only: bool, lim: dict[str, float], ukc_m: float
+) -> str | None:
+    """First failing check for one set of limits (a missing limit type does not restrict)."""
+    inf = float("inf")
+    ok = {
+        "longueur": ship["loa_m"] <= lim.get("max_loa_m", inf),
+        "tirant d'eau": ship["draft_m"] <= lim.get("max_draft_m", inf),
+        "profondeur": ship["draft_m"] + ukc_m <= lim.get("depth_m", inf),
+        "plafond passagers": ship["pax_max"] <= lim.get("max_pax", inf),
+        "mouillage seulement": not tender_only,
+    }
+    return next((c for c in CHECKS if not ok[c]), None)
+
+
+def compatible_ports(driver: Driver, imo: int, ukc_m: float) -> pd.DataFrame:
+    """Q1 — can the ship berth at each port?
+
+    Conservative evaluation takes the strictest value of each limit type across sources,
+    optimistic the most lenient; `conflict` marks ports where the sources disagree on the answer.
+
+    Returns:
+        DataFrame with port_id, name, ok_conservative, ok_optimistic, conflict, reason.
+
+    Raises:
+        ValueError: if no Ship has this IMO number.
+    """
+    ships, _, _ = driver.execute_query(
+        "MATCH (s:Ship {imo: $imo}) RETURN s.loa_m AS loa_m, s.draft_m AS draft_m, "
+        "s.pax_max AS pax_max",
+        imo=imo,
+    )
+    if not ships:
+        raise ValueError(f"no Ship with imo {imo} in the graph (run `make seed`)")
+    ship = dict(ships[0])
+    rows, _, _ = driver.execute_query(
+        "MATCH (p:Port) OPTIONAL MATCH (p)-[:HAS_CONSTRAINT]->(c:PortConstraint) "
+        "WITH p, c.type AS t, min(c.value) AS lo, max(c.value) AS hi "
+        "RETURN p.id AS port_id, p.name AS name, p.tender_only AS tender_only, "
+        "       collect(CASE WHEN t IS NULL THEN null ELSE {t: t, lo: lo, hi: hi} END) AS lims "
+        "ORDER BY port_id"
+    )
+    out = []
+    for r in rows:
+        lo = {x["t"]: x["lo"] for x in r["lims"]}
+        hi = {x["t"]: x["hi"] for x in r["lims"]}
+        reason = _first_failure(ship, r["tender_only"], lo, ukc_m)
+        ok_cons = reason is None
+        ok_opt = _first_failure(ship, r["tender_only"], hi, ukc_m) is None
+        out.append(
+            {
+                "port_id": r["port_id"],
+                "name": r["name"],
+                "ok_conservative": ok_cons,
+                "ok_optimistic": ok_opt,
+                "conflict": ok_cons != ok_opt,
+                "reason": reason,
+            }
+        )
+    return _frame(out, nullable=("reason",))
+
+
+def leg_ets_factors(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
+    """Q2 — EU ETS share of each leg's emissions, computed in Cypher from the graph.
+
+    Mirrors cruise.data.regulations.ets_leg_factor: coverage by the EU status of both ports times
+    the phase-in of `year`; 0 when the assigned ship is not SUBJECT_TO EU_ETS.
+
+    Returns:
+        DataFrame with seq, dep, arr, ets_factor ordered by seq.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (r:Route {id: $rid})-[h:HAS_LEG]->(l:Leg)-[:DEPARTS_FROM]->(a:Port), "
+        "      (l)-[:ARRIVES_AT]->(b:Port) "
+        "MATCH (g:Regulation {id: 'EU_ETS'}) "
+        "OPTIONAL MATCH (s:Ship)-[:ASSIGNED_TO]->(r) "
+        "WITH h.seq AS seq, a, b, g, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, "
+        "     [i IN range(0, size(g.phase_in_years) - 1) "
+        "      WHERE g.phase_in_years[i] <= $year | g.phase_in_values[i]] AS known "
+        "WITH seq, a, b, g, subject, CASE WHEN size(known) = 0 THEN 0.0 ELSE known[-1] END AS ph "
+        "RETURN seq, a.id AS dep, b.id AS arr, "
+        "  CASE WHEN NOT subject THEN 0.0 "
+        "       WHEN a.eu AND b.eu THEN g.coverage_intra * ph "
+        "       WHEN a.eu OR b.eu THEN g.coverage_extra * ph ELSE 0.0 END AS ets_factor "
+        "ORDER BY seq",
+        rid=route_id,
+        year=year,
+    )
+    return pd.DataFrame([dict(r) for r in rows], columns=["seq", "dep", "arr", "ets_factor"])
+
+
+def port_windows(driver: Driver, route_id: str) -> pd.DataFrame:
+    """Q5 — published arrival/departure hours (from T0) of each call, rebuilt from the legs.
+
+    Returns:
+        DataFrame with seq, port_id, arr_h, dep_h; call k is where leg k arrives.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (:Route {id: $rid})-[:HAS_LEG]->(l:Leg)-[:DEPARTS_FROM]->(a:Port), "
+        "      (l)-[:ARRIVES_AT]->(b:Port) "
+        "RETURN l.seq AS seq, a.id AS dep, b.id AS arr, l.dep_h AS dep_h, l.arr_h AS arr_h "
+        "ORDER BY seq",
+        rid=route_id,
+    )
+    if not rows:
+        return pd.DataFrame(columns=["seq", "port_id", "arr_h", "dep_h"])
+    calls = [{"seq": 0, "port_id": rows[0]["dep"], "arr_h": None, "dep_h": rows[0]["dep_h"]}]
+    for k, leg in enumerate(rows, start=1):
+        nxt = rows[k]["dep_h"] if k < len(rows) else None
+        calls.append({"seq": k, "port_id": leg["arr"], "arr_h": leg["arr_h"], "dep_h": nxt})
+    return _frame(calls, nullable=("arr_h", "dep_h"))
+
+
+def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:
+    """Q7 — sources behind a node and its port constraints.
+
+    Args:
+        label, key: node label and its key property; only pairs in PROVENANCE_KEYS are accepted.
+        value: key value (e.g. "LGO").
+
+    Returns:
+        One dict per Source: id, title, publisher, url, retrieved.
+
+    Raises:
+        ValueError: for a label/key pair outside the whitelist.
+    """
+    if PROVENANCE_KEYS.get(label) != key:
+        raise ValueError(f"provenance: unsupported label/key {label!r}/{key!r}")
+    rows, _, _ = driver.execute_query(
+        f"MATCH (n:{label} {{{key}: $value}}) "  # label/key whitelisted above
+        "OPTIONAL MATCH (n)-[:HAS_CONSTRAINT]->(c:PortConstraint) "
+        "WITH n, collect(c) AS cs UNWIND [n] + cs AS x "
+        "MATCH (x)-[:SOURCED_FROM]->(s:Source) "
+        "RETURN DISTINCT s.id AS id, s.title AS title, s.publisher AS publisher, s.url AS url, "
+        "       s.retrieved AS retrieved ORDER BY id",
+        value=value,
+    )
+    return [dict(r) for r in rows]
