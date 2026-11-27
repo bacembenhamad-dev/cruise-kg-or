@@ -47,4 +47,5 @@ Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters
 
 ## Notes
 - Host Python virtualenvs are blocked by Windows App Control on this machine, so never `uv run` on the host.
+- `make test-int` wipes the graph (Neo4j Community has a single user database). Everything in it is derived from `seed/`, so `make seed` rebuilds it.
 - Design: `docs/superpowers/specs/2026-11-27-cruise-dss-design.md`.
