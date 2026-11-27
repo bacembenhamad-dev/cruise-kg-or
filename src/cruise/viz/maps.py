@@ -101,14 +101,19 @@ def main(argv: list[str]) -> None:
     from cruise.data.fleet import load_itinerary
     from cruise.data.sea_graph import load_sea_graph, route_geometry
     from cruise.data.zones import load_land, regulatory_zones
+    from cruise.kg.seed_geo import NOGO_ZONE
 
     scenario_id, hour = argv[0], float(argv[1])
     snap = load_scenarios()[scenario_id]
     graph = load_sea_graph()
     cfg = load_config()
     calls = load_itinerary()
-    legs = [route_geometry(graph, a.port_id, b.port_id)[1] for a, b in zip(calls, calls[1:])]
     zones = regulatory_zones(Path("seed"), load_land(), tuple(cfg["sea_graph"]["bbox"]))
+    avoid = zones.get(NOGO_ZONE)
+    legs = [
+        route_geometry(graph, a.port_id, b.port_id, avoid=avoid)[1]
+        for a, b in zip(calls, calls[1:])
+    ]
     fig = hs_map(snap, hour, legs, zones)
     OUT_DIR.mkdir(exist_ok=True)
     out = OUT_DIR / f"hs_{scenario_id}_h{hour:g}.html"

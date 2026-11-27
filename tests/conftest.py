@@ -71,9 +71,9 @@ def params():
 
 
 @pytest.fixture(scope="session")
-def legs(sea_graph):
-    """The six published legs as (lon, lat) LineStrings."""
+def legs(sea_graph, zones):
+    """The six published legs as (lon, lat) LineStrings, routed around IT_MPA as in the seed."""
     from cruise.data.sea_graph import route_geometry
     from tests.constants import LEGS
 
-    return [route_geometry(sea_graph, a, b)[1] for a, b in LEGS]
+    return [route_geometry(sea_graph, a, b, avoid=zones["IT_MPA"])[1] for a, b in LEGS]

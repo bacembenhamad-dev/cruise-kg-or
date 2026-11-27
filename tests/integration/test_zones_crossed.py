@@ -3,9 +3,10 @@ import shapely
 
 from cruise.data.sea_graph import load_sea_graph, route_geometry
 from cruise.data.seed_files import SEED_DIR
-from cruise.data.zones import load_land, weather_zones
+from cruise.data.zones import load_land, regulatory_zones, weather_zones
 from cruise.kg.queries import zones_crossed
 from cruise.weather.snapshot import load_scenarios
+from tests.constants import BBOX
 
 ROUTE = "MSC-MERAVIGLIA-2026-07-20"
 
@@ -87,14 +88,23 @@ def test_graph_matches_python_scenarios(seeded):
 
 
 @pytest.mark.integration
-def test_leg_geometry_is_the_route_geometry(seeded):
+@pytest.mark.parametrize(("seq", "a", "b"), [(1, "MRS", "BCN"), (3, "LGO", "PMO")])
+def test_leg_geometry_is_the_route_geometry_around_it_mpa(seeded, seq, a, b):
     g = load_sea_graph()
     row = seeded.execute_query(
-        "MATCH (:Route {id:$r})-[:HAS_LEG]->(l:Leg {seq: 1}) "
+        "MATCH (:Route {id:$r})-[:HAS_LEG]->(l:Leg {seq: $seq}) "
         "RETURN l.geometry AS wkt, l.sea_nm AS nm",
         r=ROUTE,
+        seq=seq,
     )[0][0]
-    nm, line = route_geometry(g, "MRS", "BCN")
+    it_mpa = regulatory_zones(SEED_DIR, load_land(), BBOX)["IT_MPA"]
+    nm, line = route_geometry(g, a, b, avoid=it_mpa)
     assert row["wkt"].startswith("LINESTRING")
     assert row["nm"] == pytest.approx(nm)
     assert shapely.from_wkt(row["wkt"]).equals_exact(line, 1e-5)
+
+
+@pytest.mark.integration
+def test_published_legs_do_not_cross_it_mpa(seeded):
+    df = zones_crossed(seeded, ROUTE, "calm")
+    assert "IT_MPA" not in set(df["zone_id"])

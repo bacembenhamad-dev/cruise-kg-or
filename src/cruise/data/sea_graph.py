@@ -247,13 +247,57 @@ def load_sea_graph(
     return g
 
 
-def route_geometry(graph: SeaGraph, a: str, b: str) -> tuple[float, LineString]:
+def _lane_keep(graph: SeaGraph, avoid: Zone | None) -> np.ndarray:
+    """Mask of the edges a route may use apart from access links: every lane, minus those
+    intersecting `avoid` when it is given."""
+    lane = graph.edge_kind == "lane"
+    keep = lane.copy()
+    if avoid is not None:
+        e = graph.edges[lane]
+        shapely.prepare(avoid.geometry)
+        keep[lane] = ~shapely.intersects(
+            avoid.geometry, _segments(graph.lon, graph.lat, e[:, 0], e[:, 1])
+        )
+    return keep
+
+
+def _route_adjacency(
+    graph: SeaGraph, lane_keep: np.ndarray, endpoints: Sequence[int]
+) -> list[list[tuple[int, float]]]:
+    """Adjacency of a route between `endpoints`: kept lanes plus the access links of the two
+    endpoint ports only, so no route passes through another port."""
+    e = graph.edges
+    port_end = np.where(graph.kind[e[:, 0]] == "port", e[:, 0], e[:, 1])
+    keep = lane_keep | ((graph.edge_kind == "access") & np.isin(port_end, list(endpoints)))
+    adj: list[list[tuple[int, float]]] = [[] for _ in graph.ids]
+    for (u, v), w in zip(e[keep].tolist(), graph.nm[keep].tolist(), strict=True):
+        adj[u].append((v, w))
+        adj[v].append((u, w))
+    return adj
+
+
+def route_geometry(
+    graph: SeaGraph, a: str, b: str, avoid: Zone | None = None
+) -> tuple[float, LineString]:
     """Shortest sea route between port nodes `a` and `b`.
 
+    A route uses access links only at its two ends (ports are not transit hubs). With `avoid`,
+    every lane intersecting `avoid.geometry` is dropped first; the access links of `a` and `b`
+    stay (D.M. 2 March 2012, art. 1 c. 1: port entry and exit are set by the maritime
+    authority).
+
     Returns (sea_nm, line) with the line's coordinates in (lon, lat) order from `a` to `b`.
-    Raises NoRoute when the graph has no path.
+
+    Raises:
+        NoRoute: naming `a` and `b` when no such route exists.
     """
-    nm, path = shortest_path(graph.adjacency(), graph.index[a], graph.index[b])
+    ia, ib = graph.index[a], graph.index[b]
+    adj = _route_adjacency(graph, _lane_keep(graph, avoid), (ia, ib))
+    try:
+        nm, path = shortest_path(adj, ia, ib)
+    except NoRoute as e:
+        around = f" avoiding {avoid.id}" if avoid is not None else ""
+        raise NoRoute(f"no sea route from {a} to {b}{around}") from e
     return nm, LineString(np.column_stack([graph.lon[path], graph.lat[path]]))
 
 
@@ -261,23 +305,21 @@ def reachable_without(
     graph: SeaGraph,
     zone: Zone,
     ports: Sequence[str] = ("MRS", "BCN", "LGO", "PMO", "NAP", "LIV"),
-) -> bool:
-    """True if every listed port reaches every other once the lanes crossing `zone` are removed.
+) -> list[str]:
+    """Ports (in `ports` order) that cannot reach every other listed port once the lanes
+    crossing `zone` are removed; an empty list means every pair stays connected.
 
-    Access links stay (D.M. 2 March 2012, art. 1 c. 1: the maritime authority may set other
-    limits for port entry and exit); only `lane` edges intersecting the zone are dropped.
+    Same rule as `route_geometry(..., avoid=zone)`: access links stay (D.M. 2 March 2012,
+    art. 1 c. 1: the maritime authority may set other limits for port entry and exit) but only
+    at the two ends of a route, never as a transit through a third port.
     """
-    segs = _segments(graph.lon, graph.lat, graph.edges[:, 0], graph.edges[:, 1])
-    shapely.prepare(zone.geometry)
-    keep = (graph.edge_kind == "access") | ~shapely.intersects(zone.geometry, segs)
-    adj: list[list[tuple[int, float]]] = [[] for _ in graph.ids]
-    for (a, b), w in zip(graph.edges[keep].tolist(), graph.nm[keep].tolist(), strict=True):
-        adj[a].append((b, w))
-        adj[b].append((a, w))
-    src = graph.index[ports[0]]
-    for p in ports[1:]:
-        try:
-            shortest_path(adj, src, graph.index[p])
-        except NoRoute:
-            return False
-    return True
+    lane_keep = _lane_keep(graph, zone)
+    idx = [graph.index[p] for p in ports]
+    cut: set[str] = set()
+    for i in range(len(ports)):
+        for j in range(i + 1, len(ports)):
+            try:
+                shortest_path(_route_adjacency(graph, lane_keep, (idx[i], idx[j])), idx[i], idx[j])
+            except NoRoute:
+                cut |= {ports[i], ports[j]}
+    return [p for p in ports if p in cut]

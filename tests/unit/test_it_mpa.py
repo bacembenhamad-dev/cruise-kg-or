@@ -42,17 +42,37 @@ def test_reachable_without_wall_cuts_port_off():
     g = _line_graph()
     # the wall crosses both lanes at x in (0.4, 0.6) and (1.4, 1.6); access links are exempt
     wall = box(0.4, -0.5, 1.6, 0.5)
-    assert reachable_without(g, _zone(wall), ports=("P1", "P2"))
+    assert reachable_without(g, _zone(wall), ports=("P1", "P2")) == []
     # all four edges lane-kind: the wall now isolates P1 from P2
     g2 = SeaGraph(**{**g.__dict__, "edge_kind": np.array(["lane"] * 4)})
-    assert not reachable_without(g2, _zone(box(0.4, -0.5, 1.6, 1.5)), ports=("P1", "P2"))
+    cut = reachable_without(g2, _zone(box(0.4, -0.5, 1.6, 1.5)), ports=("P1", "P2"))
+    assert cut == ["P1", "P2"]
 
 
 @pytest.mark.unit
 def test_reachable_without_zone_to_the_side():
     g = _line_graph()
     g = SeaGraph(**{**g.__dict__, "edge_kind": np.array(["lane"] * 4)})
-    assert reachable_without(g, _zone(box(5, 5, 6, 6)), ports=("P1", "P2"))
+    assert reachable_without(g, _zone(box(5, 5, 6, 6)), ports=("P1", "P2")) == []
+
+
+@pytest.mark.unit
+def test_reachable_without_ports_are_not_transit_hubs():
+    """P1 - D - P3 - E - P2 by access links only: P2 is reached from P1 only through P3."""
+    ids = ["P1", "D", "P3", "E", "P2"]
+    g = SeaGraph(
+        ids=ids,
+        lat=np.zeros(5),
+        lon=np.arange(5, dtype=float),
+        kind=np.array(["port", "grid", "port", "grid", "port"]),
+        edges=np.array([[0, 1], [1, 2], [2, 3], [3, 4]]),
+        nm=np.full(4, 60.0),
+        edge_kind=np.array(["access"] * 4),
+        index={s: i for i, s in enumerate(ids)},
+    )
+    far = _zone(box(50, 50, 51, 51))
+    assert reachable_without(g, far, ports=("P1", "P3")) == []
+    assert reachable_without(g, far, ports=("P1", "P2")) == ["P1", "P2"]
 
 
 @pytest.mark.unit
@@ -112,4 +132,4 @@ def test_non_state_filter(tags, excluded):
 @pytest.mark.unit
 def test_itinerary_ports_stay_reachable():
     z = regulatory_zones(Path("seed"), load_land(), BBOX)["IT_MPA"]
-    assert reachable_without(load_sea_graph(), z)
+    assert reachable_without(load_sea_graph(), z) == []

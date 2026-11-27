@@ -4,6 +4,7 @@ from pathlib import Path
 
 import shapely
 from neo4j import ManagedTransaction
+from shapely.geometry import LineString
 
 from cruise.data.fleet import load_itinerary
 from cruise.data.geo import line_nm, to_local_nm
@@ -20,6 +21,7 @@ WKT_DECIMALS = 5
 ALL_SEA_ZONE = "MED"  # contains every node, so no IN_ZONE edge is stored for it
 MIN_CROSSING_NM = 0.05  # shorter overlaps are rounding noise, no CROSSES edge
 CRUISE_TAIL_H = 24  # the weather window runs to the last departure plus this
+NOGO_ZONE = "IT_MPA"  # published legs are routed around it (ships > 500 GT banned inside)
 REPLAY_SOURCES = ("OPEN_METEO_MARINE", "OPEN_METEO_ARCHIVE")
 SYNTHETIC_SOURCES = ("ASSUMPTION",)
 
@@ -55,17 +57,38 @@ def _scenario_rows(wzones: dict[str, Zone], hours: tuple[float, float], params: 
     return rows
 
 
+def zone_crossings(line: LineString, zones: dict[str, Zone]) -> list[dict]:
+    """nm of `line` inside each zone, for zones crossed over more than MIN_CROSSING_NM.
+
+    Weather zones are disjoint boxes that share edges: a stretch lying on a shared edge is
+    counted once, in the weather zone listed first, so a leg's weather-zone lengths never add
+    up to more than the leg. Regulatory zones overlap by design and are measured whole.
+    """
+    out = []
+    counted = None  # weather-zone stretches already attributed
+    for z in zones.values():
+        piece = line.intersection(z.geometry)
+        if z.kind == "WeatherZone":
+            if counted is not None:
+                piece = piece.difference(counted)
+            counted = piece if counted is None else counted.union(piece)
+        nm = line_nm(piece)
+        if nm > MIN_CROSSING_NM:
+            out.append({"z": z.id, "nm": round(nm, 1)})
+    return out
+
+
 def _leg_rows(seed_dir: Path, g, zones: dict[str, Zone]) -> list[dict]:
-    """Geometry, sea length and zone crossings of each published leg (by seq)."""
+    """Geometry, sea length and zone crossings of each published leg (by seq).
+
+    Legs are the shortest sea routes that avoid the NOGO_ZONE lanes when that zone exists.
+    """
     calls = load_itinerary(seed_dir)
+    avoid = zones.get(NOGO_ZONE)
     rows = []
     for k in range(1, len(calls)):
-        sea_nm, line = route_geometry(g, calls[k - 1].port_id, calls[k].port_id)
-        crosses = []
-        for z in zones.values():
-            nm = line_nm(line.intersection(z.geometry))
-            if nm > MIN_CROSSING_NM:
-                crosses.append({"z": z.id, "nm": round(nm, 1)})
+        sea_nm, line = route_geometry(g, calls[k - 1].port_id, calls[k].port_id, avoid=avoid)
+        crosses = zone_crossings(line, zones)
         rows.append(
             {
                 "seq": k,
