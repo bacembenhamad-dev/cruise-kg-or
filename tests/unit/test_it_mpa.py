@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from shapely.geometry import box
 
-from cruise.data.build_geo import assemble_relation
+from cruise.data.build_geo import assemble_relation, non_state_reason
 from cruise.data.sea_graph import SeaGraph, load_sea_graph, reachable_without
 from cruise.data.zones import Zone, load_land, regulatory_zones
 from tests.constants import BBOX
@@ -81,6 +81,32 @@ def test_relation_assembled_from_member_ways():
 def test_reference_sites_present():
     names = " | ".join(f["properties"]["name"] for f in _geojson("seed/geo/it_mpa_osm.geojson"))
     assert "Arcipelago Toscano" in names and "Capo Gallo" in names
+
+
+@pytest.mark.unit
+def test_non_state_reserves_are_not_in_the_file():
+    feats = _geojson("seed/geo/it_mpa_osm.geojson")
+    names = " | ".join(f["properties"]["name"] for f in feats)
+    for gone in ("Gianola", "Villa Tiberio", "Monte Orlando", "Ieranto"):
+        assert gone not in names, gone
+    tags = [f["properties"]["tags"] for f in feats]
+    assert not any("Oasi" in t.get("protection_title", "") for t in tags)
+    assert not any("FAI" in t.get("operator", "") + t.get("owner", "") for t in tags)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("tags", "excluded"),
+    [
+        ({"name": "Oasi blu di Gianola", "protection_title": "Oasi marina"}, True),
+        ({"name": "X", "operator": "FAI - Fondo per l'Ambiente Italiano"}, True),
+        ({"name": "Area naturale Baia di Ieranto"}, True),
+        ({"name": "Area Marina Protetta Punta Campanella"}, False),
+        ({"name": "Riserva naturale marina Isole Egadi", "operator": "Fairway Ltd"}, False),
+    ],
+)
+def test_non_state_filter(tags, excluded):
+    assert (non_state_reason(tags) is not None) == excluded
 
 
 @pytest.mark.unit

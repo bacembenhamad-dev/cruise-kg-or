@@ -6,12 +6,14 @@ seed/geo/land_wmed.geojson (land + minor islands) and seed/geo/france_wmed.geojs
 
 `--mpa` instead sends one Overpass query (OpenStreetMap, ODbL) for the Italian marine protected
 areas, caches the raw answer in data/cache/raw/it_mpa_overpass.json and writes the raw,
-unbuffered polygons to seed/geo/it_mpa_osm.geojson (`--from-cache` skips the request).
+unbuffered polygons of the state MPAs to seed/geo/it_mpa_osm.geojson (`--from-cache` skips the
+request; WWF "Oasi blu" and FAI reserves are left out).
 """
 
 import argparse
 import io
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -44,6 +46,14 @@ area["ISO3166-1"="IT"][admin_level=2]->.it;
 out geom;
 """  # noqa: E501
 MPA_CACHE = "it_mpa_overpass.json"
+# Reserves the query returns that are not state marine protected areas (the decree's scope):
+# WWF "Oasi blu" (protection_title "Oasi marina") and FAI (Fondo per l'Ambiente Italiano) sites.
+NON_STATE_RULES = (
+    ("protection_title", re.compile(r"Oasi")),
+    ("operator", re.compile(r"\bFAI\b")),
+    ("owner", re.compile(r"\bFAI\b")),
+    ("name", re.compile(r"Baia di Ieranto")),
+)
 MPA_SIMPLIFY_DEG = 0.0005  # applied only if the GeoJSON exceeds MPA_MAX_BYTES
 MPA_MAX_BYTES = 3_000_000
 
@@ -151,6 +161,14 @@ def assemble_relation(rel: dict) -> BaseGeometry | None:
     return unary_union(pieces) if pieces else None
 
 
+def non_state_reason(tags: dict) -> str | None:
+    """Why an OSM protected area is not a state MPA (`key ~ pattern`), or None if it is one."""
+    for key, pattern in NON_STATE_RULES:
+        if pattern.search(str(tags.get(key, ""))):
+            return f"{key} ~ {pattern.pattern}"
+    return None
+
+
 def _overpass(raw_dir: Path) -> dict:
     """One POST of OVERPASS_QUERY; waits 60 s and retries at most twice on 429/504."""
     import urllib.parse
@@ -175,20 +193,30 @@ def _overpass(raw_dir: Path) -> dict:
 
 def build_mpa(
     seed_dir: Path = SEED_DIR, raw_dir: Path = RAW_DIR, from_cache: bool = False
-) -> tuple[int, list[str]]:
-    """Write seed/geo/it_mpa_osm.geojson; returns (relations returned, kept feature names)."""
+) -> tuple[int, list[str], list[str]]:
+    """Write seed/geo/it_mpa_osm.geojson.
+
+    Relations that are not state MPAs (`non_state_reason`) are left out.
+
+    Returns:
+        (relations returned, kept feature names, excluded "name (reason)" entries).
+    """
     cache = raw_dir / MPA_CACHE
     data = json.loads(cache.read_text(encoding="utf-8")) if from_cache else _overpass(raw_dir)
     land = load_land(seed_dir)
     elements = [e for e in data["elements"] if e.get("type") == "relation"]
-    feats = []
+    feats, excluded = [], []
     for rel in sorted(elements, key=lambda e: e["id"]):
+        tags = rel.get("tags", {})
+        reason = non_state_reason(tags)
+        if reason is not None:
+            excluded.append(f"{tags.get('name', rel['id'])} ({reason})")
+            continue
         poly = assemble_relation(rel)
         if poly is None or not poly.is_valid:
             poly = shapely.make_valid(poly) if poly is not None else None
         if poly is None or poly.difference(land).area <= 0:
             continue
-        tags = rel.get("tags", {})
         feats.append((str(tags.get("name", f"relation {rel['id']}")), rel["id"], tags, poly))
 
     def write(tol: float) -> str:
@@ -214,7 +242,7 @@ def build_mpa(
     out = Path(seed_dir) / "geo" / "it_mpa_osm.geojson"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text + chr(10), encoding="utf-8")
-    return len(elements), [f[0] for f in feats]
+    return len(elements), [f[0] for f in feats], excluded
 
 
 if __name__ == "__main__":
@@ -223,8 +251,9 @@ if __name__ == "__main__":
     ap.add_argument("--from-cache", action="store_true", help="with --mpa: reuse the cached answer")
     args = ap.parse_args()
     if args.mpa:
-        n, names = build_mpa(from_cache=args.from_cache)
-        print(f"{n} relations returned, {len(names)} kept:")
+        n, names, excluded = build_mpa(from_cache=args.from_cache)
+        print(f"{n} relations returned, {len(names)} kept, {len(excluded)} not state MPAs:")
         print(chr(10).join(sorted(names)))
+        print("excluded:", *sorted(excluded), sep=chr(10) + "  ")
     else:
         build()
