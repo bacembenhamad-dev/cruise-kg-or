@@ -1,0 +1,36 @@
+# All Python runs inside Docker (host .venv Python is blocked by Windows App Control).
+DC  = docker compose -f docker/docker-compose.yml --env-file .env
+RUN = $(DC) run --rm
+DEV = $(RUN) --no-deps dev
+
+.PHONY: build up down lock lint format test test-int seed shell
+
+build:      ## build the dev image
+	$(DC) build dev
+
+up:         ## start Neo4j and wait until it is healthy
+	$(DC) up -d --wait neo4j
+
+down:       ## stop all services (data volume kept)
+	$(DC) down
+
+lock:       ## refresh uv.lock inside the container
+	$(DEV) uv lock
+
+lint:       ## ruff check + format check
+	$(DEV) sh -c "uv run ruff check src tests && uv run ruff format --check src tests"
+
+format:     ## ruff format + autofix
+	$(DEV) sh -c "uv run ruff format src tests && uv run ruff check --fix src tests"
+
+test:       ## unit tests (no Neo4j needed)
+	$(DEV) uv run pytest -m unit
+
+test-int:   ## integration tests against Neo4j (starts it if needed)
+	$(RUN) dev uv run pytest -m integration
+
+seed:       ## load seed/ into Neo4j
+	$(RUN) dev uv run python -m cruise.kg.seed
+
+shell:      ## bash inside the dev container
+	$(RUN) dev bash

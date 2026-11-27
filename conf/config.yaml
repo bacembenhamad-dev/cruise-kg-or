@@ -1,0 +1,21 @@
+# Non-secret project settings. Secrets go in .env, never here.
+
+app:
+  name: cruise-kg-or
+  env: dev          # dev | staging | prod
+  log_level: INFO
+
+paths:
+  seed: seed
+  data_cache: data/cache
+  outputs: outputs
+
+ship:
+  imo: 9760512      # MSC Meraviglia
+
+itinerary:
+  id: "MSC-MERAVIGLIA-2026-07-20"
+  year: 2026
+
+ukc:
+  min_m: 0.5        # under-keel clearance used by the port compatibility check (assumed)

@@ -1,0 +1,38 @@
+[project]
+name = "cruise-kg-or"
+version = "0.1.0"
+description = "Decision support for cruise ship navigation: Neo4j knowledge graph + operations research"
+requires-python = ">=3.12"
+dependencies = [
+    "neo4j>=5.27",
+    "pandas>=2.2",
+    "numpy>=1.26",
+    "pyyaml>=6",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.4",
+    "pytest>=8",
+    "pre-commit>=3",
+    "networkx>=3.3",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "unit: fast isolated tests",
+    "integration: tests touching Neo4j (run `make up` first)",
+    "slow: long-running tests",
+]
+
+[tool.uv]
+# Application scaffold (not a distributable library) — uv installs deps only.
+package = false

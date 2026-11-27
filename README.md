@@ -1,0 +1,50 @@
+# cruise-kg-or
+
+**Goal:** Decision support for the navigation of one cruise ship (MSC Meraviglia, real 7-night Western Mediterranean itinerary of 2026-07-20) — a Neo4j knowledge graph of ship, ports, regulations and weather feeding operations-research models (shortest paths, linear programming with duality, multi-objective ε-constraint), shown in a Streamlit dashboard.
+**Context:** ESSAI 2nd year, *Recherche opérationnelle* project (due 2026-12-30) and portfolio piece.
+**Type:** data-pipeline + optimisation + dashboard
+**Status:** in progress (P0–P2: scaffold, seed data, knowledge graph)
+**Started:** 2026-11-27
+
+## Quickstart
+Everything runs in Docker; only Docker Desktop and GNU make are needed on the host.
+
+```bash
+cp .env.example .env   # set NEO4J_PASSWORD (8+ characters)
+make build             # dev image (Python 3.12 + uv)
+make up                # Neo4j 5 Community, waits until healthy
+make test              # unit tests
+make test-int          # integration tests against Neo4j
+make seed              # load seed/ into the graph
+```
+
+Neo4j Browser: http://localhost:7474 (user `neo4j`, password from `.env`).
+
+## Layout
+```
+src/cruise/      → package: config, data loaders, kg (driver, schema, seed, queries), models
+seed/            → hand-curated reference data, every row cites a source in seed/sources.csv
+conf/config.yaml → non-secret settings
+tests/unit       → fast tests (no services)
+tests/integration→ tests against the Neo4j container
+docker/          → Dockerfile (base/dev/app stages) + docker-compose.yml (neo4j, dev, app)
+docs/            → design spec and implementation plans
+```
+
+## Commands
+| Command | What it does |
+|---------|--------------|
+| `make build` | Build the dev image |
+| `make up` / `make down` | Start / stop Neo4j (data volume kept) |
+| `make lock` | Refresh `uv.lock` inside the container |
+| `make lint` / `make format` | ruff check + format check / autofix |
+| `make test` / `make test-int` | Unit / integration tests |
+| `make seed` | Load the seed data into Neo4j |
+| `make shell` | Bash inside the dev container |
+
+## Data and attribution
+Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*. Weather (from P3): Open-Meteo (CC BY 4.0) and Copernicus Marine.
+
+## Notes
+- Host Python virtualenvs are blocked by Windows App Control on this machine, so never `uv run` on the host.
+- Design: `docs/superpowers/specs/2026-11-27-cruise-dss-design.md`.
