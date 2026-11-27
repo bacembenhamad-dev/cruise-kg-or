@@ -1,4 +1,4 @@
-"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q5, Q7)."""
+"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7)."""
 
 import pandas as pd
 from neo4j import Driver
@@ -166,6 +166,64 @@ def sea_graph_export(driver: Driver) -> tuple[pd.DataFrame, pd.DataFrame]:
         pd.DataFrame(nodes, columns=["id", "lat", "lon", "kind", "zones"]),
         pd.DataFrame([dict(r) for r in [*lanes, *access]], columns=["a", "b", "nm", "kind"]),
     )
+
+
+def zones_crossed(driver: Driver, route_id: str, scenario_id: str) -> pd.DataFrame:
+    """Q3 — regulatory and weather zones each leg crosses, with the scenario's weather alert.
+
+    Returns:
+        One row per (leg, zone) ordered by seq, zone_label, zone_id: seq, zone_id, zone_label
+        ("RegulatoryZone"|"WeatherZone"), zone_type, nm_inside, binding (True when any
+        regulation applying to the zone is binding; None for weather zones), regulations
+        (sorted ids; [] for weather zones), hs_max, wind_max, alert_level (the scenario's
+        CONDITIONS; None for regulatory zones).
+
+    Raises:
+        ValueError: if no Scenario has this id.
+    """
+    known, _, _ = driver.execute_query(
+        "MATCH (s:Scenario {id: $sid}) RETURN s.id AS id", sid=scenario_id
+    )
+    if not known:
+        raise ValueError(f"no Scenario {scenario_id!r} in the graph (run `make seed`)")
+    rows, _, _ = driver.execute_query(
+        "MATCH (:Route {id: $rid})-[:HAS_LEG]->(l:Leg)-[c:CROSSES]->(z) "
+        "WHERE z:RegulatoryZone OR z:WeatherZone "
+        "OPTIONAL MATCH (g:Regulation)-[:APPLIES_TO]->(z) "
+        "OPTIONAL MATCH (:Scenario {id: $sid})-[k:CONDITIONS]->(z) "
+        "WITH l, c, z, k, collect(CASE WHEN g IS NULL THEN null "
+        "                         ELSE {id: g.id, binding: g.binding} END) AS regs "
+        "RETURN l.seq AS seq, z.id AS zone_id, "
+        "       CASE WHEN z:RegulatoryZone THEN 'RegulatoryZone' ELSE 'WeatherZone' END "
+        "         AS zone_label, "
+        "       z.type AS zone_type, c.nm_inside AS nm_inside, regs, "
+        "       k.hs_max AS hs_max, k.wind_max AS wind_max, k.alert_level AS alert_level "
+        "ORDER BY seq, zone_label, zone_id",
+        rid=route_id,
+        sid=scenario_id,
+    )
+    out = []
+    for r in rows:
+        reg = r["zone_label"] == "RegulatoryZone"
+        out.append(
+            {
+                "seq": r["seq"],
+                "zone_id": r["zone_id"],
+                "zone_label": r["zone_label"],
+                "zone_type": r["zone_type"] if reg else "WEATHER",
+                "nm_inside": r["nm_inside"],
+                "binding": any(bool(x["binding"]) for x in r["regs"]) if reg else None,
+                "regulations": sorted(x["id"] for x in r["regs"]) if reg else [],
+                "hs_max": None if reg else r["hs_max"],
+                "wind_max": None if reg else r["wind_max"],
+                "alert_level": None if reg else r["alert_level"],
+            }
+        )
+    cols = ["seq", "zone_id", "zone_label", "zone_type", "nm_inside", "binding", "regulations"]
+    cols += ["hs_max", "wind_max", "alert_level"]
+    if not out:
+        return pd.DataFrame(columns=cols)
+    return _frame(out, nullable=("binding", "hs_max", "wind_max", "alert_level"))
 
 
 def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:

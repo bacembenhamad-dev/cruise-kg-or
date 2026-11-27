@@ -5,15 +5,76 @@ from pathlib import Path
 import shapely
 from neo4j import ManagedTransaction
 
-from cruise.data.geo import to_local_nm
+from cruise.data.fleet import load_itinerary
+from cruise.data.geo import line_nm, to_local_nm
 from cruise.data.regulations import load_regulations
-from cruise.data.sea_graph import load_sea_graph
-from cruise.data.zones import load_land, regulatory_zones, weather_zones
+from cruise.data.sea_graph import load_sea_graph, route_geometry
+from cruise.data.seed_files import load_parameters
+from cruise.data.zones import Zone, load_land, regulatory_zones, weather_zones
+from cruise.weather.snapshot import load_scenarios
+from cruise.weather.summaries import zone_conditions
 
 BATCH = 5000
 SIMPLIFY_DEG = 0.01
 WKT_DECIMALS = 5
 ALL_SEA_ZONE = "MED"  # contains every node, so no IN_ZONE edge is stored for it
+MIN_CROSSING_NM = 0.05  # shorter overlaps are rounding noise, no CROSSES edge
+CRUISE_TAIL_H = 24  # the weather window runs to the last departure plus this
+REPLAY_SOURCES = ("OPEN_METEO_MARINE", "OPEN_METEO_ARCHIVE")
+SYNTHETIC_SOURCES = ("ASSUMPTION",)
+
+
+def _scenario_rows(wzones: dict[str, Zone], hours: tuple[float, float], params: dict) -> list[dict]:
+    """One row per frozen scenario with its per-weather-zone conditions."""
+    rows = []
+    for sid, snap in load_scenarios().items():
+        m = snap.manifest
+        cond = zone_conditions(snap, wzones, hours, params)
+        rows.append(
+            {
+                "id": sid,
+                "kind": snap.kind,
+                "window_start": m["window_start"],
+                "window_end": m["window_end"],
+                "replay_t0": m["replay_t0"],
+                "fields_sha256": m["fields_sha256"],
+                "sources": list(REPLAY_SOURCES if snap.kind == "replay" else SYNTHETIC_SOURCES),
+                "conditions": [
+                    {
+                        "z": r.zone_id,
+                        "hs_max": None if r.hs_max != r.hs_max else float(r.hs_max),
+                        "wind_max": None if r.wind_max != r.wind_max else float(r.wind_max),
+                        "gust_max": None if r.gust_max != r.gust_max else float(r.gust_max),
+                        "hours": int(r.hours_hs_above_comf),
+                        "level": r.alert_level,
+                    }
+                    for r in cond.itertuples(index=False)
+                ],
+            }
+        )
+    return rows
+
+
+def _leg_rows(seed_dir: Path, g, zones: dict[str, Zone]) -> list[dict]:
+    """Geometry, sea length and zone crossings of each published leg (by seq)."""
+    calls = load_itinerary(seed_dir)
+    rows = []
+    for k in range(1, len(calls)):
+        sea_nm, line = route_geometry(g, calls[k - 1].port_id, calls[k].port_id)
+        crosses = []
+        for z in zones.values():
+            nm = line_nm(line.intersection(z.geometry))
+            if nm > MIN_CROSSING_NM:
+                crosses.append({"z": z.id, "nm": round(nm, 1)})
+        rows.append(
+            {
+                "seq": k,
+                "wkt": shapely.to_wkt(line, rounding_precision=WKT_DECIMALS),
+                "sea_nm": float(sea_nm),
+                "crosses": crosses,
+            }
+        )
+    return rows
 
 
 def collect_geo(seed_dir: Path, cfg: dict) -> dict:
@@ -56,7 +117,13 @@ def collect_geo(seed_dir: Path, cfg: dict) -> dict:
         for zid in r.applies_to
         if zid in zone_ids
     ]
+    calls = load_itinerary(seed_dir)
+    hours = (0, max(c.dep_h for c in calls if c.dep_h is not None) + CRUISE_TAIL_H)
+    wzones = {z.id: z for z in zones.values() if z.kind == "WeatherZone"}
+    scenarios = _scenario_rows(wzones, hours, load_parameters(seed_dir))
     return {
+        "scenarios": scenarios,
+        "legs_geo": _leg_rows(seed_dir, g, zones),
         "reg_zones": zone_rows["RegulatoryZone"],
         "weather_zones": zone_rows["WeatherZone"],
         "waypoints": [
@@ -70,13 +137,14 @@ def collect_geo(seed_dir: Path, cfg: dict) -> dict:
             "RegulatoryZone": [r["id"] for r in zone_rows["RegulatoryZone"]],
             "WeatherZone": [r["id"] for r in zone_rows["WeatherZone"]],
             "Waypoint": [g.ids[i] for i in grid],
+            "Scenario": [r["id"] for r in scenarios],
         },
     }
 
 
-def _run(tx: ManagedTransaction, query: str, rows: list[dict]) -> None:
+def _run(tx: ManagedTransaction, query: str, rows: list[dict], **params) -> None:
     for k in range(0, len(rows), BATCH):
-        tx.run(query, rows=rows[k : k + BATCH])
+        tx.run(query, rows=rows[k : k + BATCH], **params)
 
 
 def write_geo(tx: ManagedTransaction, d: dict) -> None:
@@ -128,4 +196,39 @@ def write_geo(tx: ManagedTransaction, d: dict) -> None:
         "MATCH (z) WHERE (z:RegulatoryZone OR z:WeatherZone) AND z.id = r.z "
         "MERGE (w)-[:IN_ZONE]->(z)",
         d["in_zone"],
+    )
+    _run(
+        tx,
+        "UNWIND $rows AS r MERGE (s:Scenario {id: r.id}) "
+        "SET s.kind = r.kind, s.window_start = r.window_start, s.window_end = r.window_end, "
+        "    s.replay_t0 = r.replay_t0, s.fields_sha256 = r.fields_sha256, s.seeded = true "
+        "WITH s, r UNWIND r.sources AS sid MATCH (x:Source {id: sid}) "
+        "MERGE (s)-[:SOURCED_FROM]->(x)",
+        d["scenarios"],
+    )
+    _run(
+        tx,
+        "UNWIND $rows AS r MATCH (s:Scenario {id: r.id}) UNWIND r.conditions AS c "
+        "MATCH (z:WeatherZone {id: c.z}) "
+        "MERGE (s)-[k:CONDITIONS]->(z) "
+        "SET k.hs_max = c.hs_max, k.wind_max = c.wind_max, k.gust_max = c.gust_max, "
+        "    k.hours_hs_above_comf = c.hours, k.alert_level = c.level",
+        d["scenarios"],
+    )
+
+
+def write_leg_geo(tx: ManagedTransaction, d: dict, route_id: str) -> None:
+    """Set geometry and sea_nm on the published legs and link them to the zones they cross.
+
+    Call right after the legs are created: CROSSES disappear with the legs (DETACH DELETE).
+    """
+    _run(
+        tx,
+        "UNWIND $rows AS r MATCH (:Route {id: $rid})-[:HAS_LEG]->(l:Leg {seq: r.seq}) "
+        "SET l.geometry = r.wkt, l.sea_nm = r.sea_nm "
+        "WITH l, r UNWIND r.crosses AS c "
+        "MATCH (z) WHERE (z:RegulatoryZone OR z:WeatherZone) AND z.id = c.z "
+        "MERGE (l)-[x:CROSSES]->(z) SET x.nm_inside = c.nm",
+        d["legs_geo"],
+        rid=route_id,
     )

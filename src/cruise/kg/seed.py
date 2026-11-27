@@ -22,7 +22,7 @@ from cruise.data.fleet import (
 from cruise.data.regulations import load_regulations
 from cruise.data.seed_files import SEED_DIR, load_sources, read_seed_csv
 from cruise.kg.driver import apply_schema, get_driver
-from cruise.kg.seed_geo import collect_geo, write_geo
+from cruise.kg.seed_geo import collect_geo, write_geo, write_leg_geo
 
 ROUTE_ID = "MSC-MERAVIGLIA-2026-07-20"
 # (label, key) of seed-owned nodes (flagged seeded = true); those whose key left seed/ are
@@ -36,6 +36,7 @@ SEEDED_NODES = (
     ("RegulatoryZone", "id"),
     ("WeatherZone", "id"),
     ("Waypoint", "id"),
+    ("Scenario", "id"),
 )
 
 
@@ -110,7 +111,7 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
     )
     tx.run(
         "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO"
-        "|SEA_LANE|ACCESS|IN_ZONE]->(b) WHERE a.seeded AND b.seeded DELETE x"
+        "|SEA_LANE|ACCESS|IN_ZONE|CONDITIONS]->(b) WHERE a.seeded AND b.seeded DELETE x"
     )
     for label, key in SEEDED_NODES:  # fixed internal names, not user input
         tx.run(
@@ -194,6 +195,7 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
         rid=route_id,
         legs=d["legs"],
     )
+    write_leg_geo(tx, d["geo"], route_id)
 
 
 def node_counts(driver: Driver) -> dict[str, int]:

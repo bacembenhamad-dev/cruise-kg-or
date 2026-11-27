@@ -60,3 +60,11 @@ def lion_points(scen, wzones):
 
     s = scen["mistral_2025_03"]
     return np.flatnonzero(shapely.contains_xy(wzones["LION"].geometry, s.lon, s.lat))
+
+
+@pytest.fixture(scope="session")
+def params():
+    """Model parameters from seed/parameters.csv."""
+    from cruise.data.seed_files import load_parameters
+
+    return load_parameters()
