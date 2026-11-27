@@ -22,7 +22,7 @@ from cruise.models.dijkstra import NoRoute, shortest_path
 # Half set of the 16-neighbour stencil as (di, dj) = (lon steps, lat steps); undirected.
 LANE_OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)]
 MAX_PORT_LINKS = 8
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: parts of the grid that reach no port are dropped
 
 
 @dataclass(frozen=True, eq=False)
@@ -37,6 +37,7 @@ class SeaGraph:
     nm: np.ndarray  # (m,) great-circle length in nautical miles
     edge_kind: np.ndarray  # "lane" | "access"
     index: dict[str, int]
+    n_dropped: int = 0  # grid nodes dropped because their part of the grid reaches no port
 
     def adjacency(self) -> list[list[tuple[int, float]]]:
         """Undirected adjacency lists: adj[u] = [(v, nm), ...]."""
@@ -91,6 +92,24 @@ def _grid_lanes(land: BaseGeometry, bbox: BBox, res_deg: float):
     return ids, lon, lat, cand
 
 
+def _port_components(n: int, edges: np.ndarray, is_port: np.ndarray) -> np.ndarray:
+    """Mask of the nodes whose connected component (over all edges) holds at least one port."""
+    parent = np.arange(n)
+
+    def root(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in edges.tolist():
+        ra, rb = root(a), root(b)
+        if ra != rb:
+            parent[ra] = rb
+    roots = np.array([root(x) for x in range(n)])
+    return np.isin(roots, roots[is_port])
+
+
 def build_sea_graph(
     land: BaseGeometry,
     ports: pd.DataFrame,
@@ -107,6 +126,9 @@ def build_sea_graph(
     `port_link_nm` whose segment stays clear of land once land is cut back by a
     `port_clearance_nm` disc around the port (ports sit on the coast; `clearance_overrides_nm`
     gives a per-port radius). Raises SeedError naming a port that cannot be linked.
+
+    Finally the parts of the graph that hold no port (sea pockets that no lane leaves) are
+    dropped; `n_dropped` counts their nodes. Without any port the grid is kept whole.
     """
     shapely.prepare(land)
     ids, lon, lat, lanes = _grid_lanes(land, bbox, res_deg)
@@ -145,15 +167,23 @@ def build_sea_graph(
 
     all_ids = ids + p_ids
     edges = np.concatenate([lanes, np.array(acc_edges, dtype=np.int64).reshape(-1, 2)])
+    kind = np.array(["grid"] * n_grid + ["port"] * len(p_ids))
+    keep = np.ones(len(all_ids), dtype=bool)
+    if p_ids:
+        keep = _port_components(len(all_ids), edges, kind == "port")
+    new_of = np.cumsum(keep) - 1
+    e_keep = keep[edges[:, 0]] & keep[edges[:, 1]]
+    kept_ids = [s for s, k in zip(all_ids, keep.tolist(), strict=True) if k]
     return SeaGraph(
-        ids=all_ids,
-        lat=np.concatenate([lat, np.array(p_lat, dtype=float)]),
-        lon=np.concatenate([lon, np.array(p_lon, dtype=float)]),
-        kind=np.array(["grid"] * n_grid + ["port"] * len(p_ids)),
-        edges=edges,
-        nm=np.concatenate([lane_nm, np.array(acc_nm, dtype=float)]),
-        edge_kind=np.array(["lane"] * len(lanes) + ["access"] * len(acc_edges)),
-        index={s: i for i, s in enumerate(all_ids)},
+        ids=kept_ids,
+        lat=np.concatenate([lat, np.array(p_lat, dtype=float)])[keep],
+        lon=np.concatenate([lon, np.array(p_lon, dtype=float)])[keep],
+        kind=kind[keep],
+        edges=new_of[edges[e_keep]],
+        nm=np.concatenate([lane_nm, np.array(acc_nm, dtype=float)])[e_keep],
+        edge_kind=np.array(["lane"] * len(lanes) + ["access"] * len(acc_edges))[e_keep],
+        index={s: i for i, s in enumerate(kept_ids)},
+        n_dropped=int((~keep).sum()),
     )
 
 
@@ -189,6 +219,7 @@ def load_sea_graph(
                 nm=z["nm"],
                 edge_kind=z["edge_kind"],
                 index={s: i for i, s in enumerate(ids)},
+                n_dropped=int(z["n_dropped"]),
             )
     g = build_sea_graph(
         load_land(seed_dir),
@@ -210,6 +241,7 @@ def load_sea_graph(
         edges=g.edges,
         nm=g.nm,
         edge_kind=g.edge_kind,
+        n_dropped=g.n_dropped,
     )
     tmp.replace(path)
     return g

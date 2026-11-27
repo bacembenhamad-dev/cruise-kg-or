@@ -56,6 +56,39 @@ def test_real_graph(sea_graph):
     assert nx.has_path(g, real.index["MRS"], real.index["LGO"])
 
 
+def _reached_from(g, start: int) -> np.ndarray:
+    adj = g.adjacency()
+    seen = np.zeros(len(g.ids), dtype=bool)
+    seen[start] = True
+    todo = [start]
+    while todo:
+        for v, _ in adj[todo.pop()]:
+            if not seen[v]:
+                seen[v] = True
+                todo.append(v)
+    return seen
+
+
+@pytest.mark.unit
+def test_real_graph_every_node_reaches_marseille(sea_graph):
+    assert _reached_from(sea_graph, sea_graph.index["MRS"]).all()
+
+
+@pytest.mark.unit
+def test_sea_pocket_without_port_is_dropped():
+    lake = box(1.25, 1.25, 1.75, 1.75)  # sea inside an island: no lane leaves it
+    land = box(1.0, 1.0, 2.0, 2.0).difference(lake)
+    whole = build_sea_graph(land, _ports([]), (0, 0, 3, 3), 0.1, 15, 1.5)  # no port: kept whole
+    assert whole.n_dropped == 0
+    assert sum(lake.contains(Point(x, y)) for x, y in zip(whole.lon, whole.lat)) == 25
+    g = build_sea_graph(land, _ports([("P", 0.5, 0.5)]), (0, 0, 3, 3), 0.1, 15, 1.5)
+    grid = g.kind == "grid"
+    assert not any(lake.contains(Point(x, y)) for x, y in zip(g.lon[grid], g.lat[grid]))
+    assert g.n_dropped == len(whole.ids) - grid.sum() >= 25  # lake + nodes on the coast line
+    assert g.edges.max() < len(g.ids) and g.index == {s: i for i, s in enumerate(g.ids)}
+    assert _reached_from(g, g.index["P"]).all()
+
+
 @pytest.mark.unit
 def test_spe_needs_its_clearance_override(land):
     from cruise.config import load_config
