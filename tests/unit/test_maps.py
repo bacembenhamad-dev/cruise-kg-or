@@ -37,3 +37,27 @@ def test_map_zones_are_optional_extra_traces(scen, legs, zones):
     fig = hs_map(snap, 6, legs, zones)
     assert [t.name for t in fig.data][7:] == list(zones)
     assert len(hs_map(snap, 6, legs).data) == 7
+
+
+CREDIT = "Weather data by Open-Meteo.com (CC BY 4.0) — vagues Météo-France MFWAM, vent ECMWF IFS"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("sid", "day"), [("mistral_2025_03", "29/03/2025"), ("jul_2025", "20/07/2025")]
+)
+def test_replay_map_is_labelled_a_replay_and_credits_open_meteo(scen, legs, sid, day):
+    fig = hs_map(scen[sid], 6, legs)
+    assert fig.layout.title.subtitle.text == (
+        f"Rejeu des champs du {day} (UTC) — pas la météo observée de la croisière"
+    )
+    assert [a.text for a in fig.layout.annotations] == [CREDIT]
+    note = fig.layout.annotations[0]
+    assert (note.xref, note.yref, note.y) == ("paper", "paper", 0)
+
+
+@pytest.mark.unit
+def test_calm_map_is_labelled_synthetic_without_credit(scen, legs):
+    fig = hs_map(scen["calm"], 6, legs)
+    assert fig.layout.title.subtitle.text == "Scénario synthétique"
+    assert not fig.layout.annotations

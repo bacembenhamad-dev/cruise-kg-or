@@ -1,6 +1,7 @@
 """Significant wave height map (Plotly Scattergeo, no tiles, works offline)."""
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,29 @@ from cruise.weather.snapshot import WeatherSnapshot, index_at, load_scenarios
 
 HS_RANGE_M = (0.0, 7.0)
 OUT_DIR = Path("outputs")
+CREDIT = "Weather data by Open-Meteo.com (CC BY 4.0)"
+MODEL_NAMES = {"meteofrance_wave": "Météo-France MFWAM", "ecmwf_ifs": "ECMWF IFS"}
+
+
+def _subtitle(snap: WeatherSnapshot) -> str:
+    """What the fields are: a replay of past fields (dated) or a synthetic scenario."""
+    if snap.kind != "replay":
+        return "Scénario synthétique"
+    day = datetime.fromisoformat(snap.manifest["window_start"]).strftime("%d/%m/%Y")
+    return f"Rejeu des champs du {day} (UTC) — pas la météo observée de la croisière"
+
+
+def _credit(snap: WeatherSnapshot) -> str | None:
+    """Open-Meteo credit with the wave and wind models of a replay; None for synthetic data."""
+    if snap.kind != "replay":
+        return None
+    models = snap.manifest.get("models") or {}
+    names = [
+        f"{label} {MODEL_NAMES.get(models[key], models[key])}"
+        for key, label in (("marine", "vagues"), ("wind", "vent"))
+        if key in models
+    ]
+    return " — ".join([CREDIT, ", ".join(names)]) if names else CREDIT
 
 
 def _rings(geom) -> list[np.ndarray]:
@@ -29,7 +53,9 @@ def hs_map(
 ) -> go.Figure:
     """Wave-height map at `hour_from_t0`: Hs markers, the legs, optional zone outlines.
 
-    Trace order: "Hs (m)", then "Leg 1".."Leg n", then one trace per zone id.
+    Trace order: "Hs (m)", then "Leg 1".."Leg n", then one trace per zone id. The subtitle
+    says whether the fields are a dated replay or synthetic; replays carry the Open-Meteo
+    credit as a note at the bottom.
 
     Raises:
         SnapshotError: if the hour is outside the snapshot window.
@@ -90,9 +116,28 @@ def hs_map(
         resolution=50,
     )
     fig.update_layout(
-        title=f"Hauteur significative des vagues — {snap.scenario_id} — T0 + {hour_from_t0:g} h",
-        margin={"l": 10, "r": 10, "t": 50, "b": 10},
+        title={
+            "text": (
+                f"Hauteur significative des vagues — {snap.scenario_id} — T0 + {hour_from_t0:g} h"
+            ),
+            "subtitle": {"text": _subtitle(snap)},
+        },
+        margin={"l": 10, "r": 10, "t": 70, "b": 30},
     )
+    credit = _credit(snap)
+    if credit:
+        fig.add_annotation(
+            text=credit,
+            xref="paper",
+            yref="paper",
+            x=0,
+            y=0,
+            xanchor="left",
+            yanchor="top",
+            yshift=-4,
+            showarrow=False,
+            font={"size": 10},
+        )
     return fig
 
 
