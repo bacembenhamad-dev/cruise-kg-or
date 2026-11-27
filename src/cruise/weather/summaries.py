@@ -27,8 +27,10 @@ def zone_conditions(
     Uses the snapshot points inside each zone (full geometry). hs_max / wind_max / gust_max
     are maxima over those points and hours; hours_hs_above_comf counts the hours whose zone
     maximum Hs exceeds h_comf_m. alert_level is "rouge" if hs_max >= h_safe_m or
-    wind_max >= w_safe_kn, "orange" if hs_max >= h_comf_m, else "vert"; a zone without any
-    snapshot point (or only NaN) has NaN values and "inconnu".
+    wind_max >= w_safe_kn, "orange" if hs_max >= h_comf_m, else "vert". Missing data never
+    reads as safe: when Hs or wind is NaN at every point and hour, the level is "inconnu"
+    unless the known variable alone already makes it "rouge". A zone without any snapshot
+    point has NaN values and "inconnu".
 
     Raises:
         SnapshotError: if an hour falls outside the snapshot window.
@@ -52,10 +54,10 @@ def zone_conditions(
             for a in (hs_h, per_hour("wind_speed_10m"), per_hour("wind_gusts_10m"))
         )
         n_comf = int(np.sum(hs_h > h_comf))
-        if np.isnan(hs) and np.isnan(wind):
-            level = "inconnu"
-        elif hs >= h_safe or wind >= w_safe:
+        if hs >= h_safe or wind >= w_safe:  # NaN compares False
             level = "rouge"
+        elif np.isnan(hs) or np.isnan(wind):
+            level = "inconnu"
         elif hs >= h_comf:
             level = "orange"
         else:

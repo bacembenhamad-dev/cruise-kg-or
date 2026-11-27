@@ -96,6 +96,19 @@ def test_zone_without_point_is_unknown(thresholds):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("hs", "wind"), [([np.nan, np.nan], [0, 0]), ([1, 1], [np.nan, np.nan])])
+def test_missing_hs_or_wind_is_unknown_not_safe(hs, wind, thresholds):
+    df = zone_conditions(_snap(hs, wind), _zone(4, 6), (0, 1), thresholds)
+    assert df.loc[0, "alert_level"] == "inconnu"
+
+
+@pytest.mark.unit
+def test_known_red_stays_red_when_the_other_variable_is_missing(thresholds):
+    df = zone_conditions(_snap([np.nan, np.nan], [50, 50]), _zone(4, 6), (0, 1), thresholds)
+    assert df.loc[0, "alert_level"] == "rouge"
+
+
+@pytest.mark.unit
 def test_window_outside_snapshot_raises(thresholds):
     with pytest.raises(SnapshotError):
         zone_conditions(_snap([1, 1], [1, 1]), _zone(4, 6), (0, 5), thresholds)
