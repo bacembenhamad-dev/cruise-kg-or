@@ -19,3 +19,9 @@ itinerary:
 
 ukc:
   min_m: 0.5        # under-keel clearance used by the port compatibility check (assumed)
+
+sea_graph:
+  bbox: [-0.5, 35.0, 16.5, 44.6]   # lon_min, lat_min, lon_max, lat_max of the western-Mediterranean sea mask
+  res_deg: 0.2
+  port_link_nm: 15
+  port_clearance_nm: 1.5

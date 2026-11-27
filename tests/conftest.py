@@ -9,3 +9,28 @@ import pytest
 def seed_dir() -> Path:
     """The committed reference data folder."""
     return Path("seed")
+
+
+@pytest.fixture(scope="session")
+def land():
+    """Western-Mediterranean land mask (seed/geo/land_wmed.geojson)."""
+    from cruise.data.zones import load_land
+
+    return load_land()
+
+
+@pytest.fixture(scope="session")
+def zones(land):
+    """Regulatory zones keyed by id."""
+    from cruise.data.zones import regulatory_zones
+    from tests.constants import BBOX
+
+    return regulatory_zones(Path("seed"), land, BBOX)
+
+
+@pytest.fixture(scope="session")
+def wzones(land):
+    """Weather zones keyed by id."""
+    from cruise.data.zones import weather_zones
+
+    return weather_zones(Path("seed"), land)

@@ -1,0 +1,11 @@
+pt,lat_deg,lat_min,lat_sec,lon_deg,lon_min,lon_sec,source_id,status
+A,38,39,59.379,0,6,0.000,IMO_MEPC380,verified
+B,38,39,59.379,0,47,59.476,IMO_MEPC380,verified
+C,38,50,3.331,1,0,0.398,IMO_MEPC380,verified
+D,39,19,1.812,1,0,25.212,IMO_MEPC380,verified
+E,39,28,42.075,1,40,2.495,IMO_MEPC380,verified
+F,39,51,21.986,2,16,9.853,IMO_MEPC380,verified
+G,40,34,13.067,4,4,31.926,IMO_MEPC380,verified
+H,40,58,0,8,12,0,IMO_MEPC380,verified
+I,41,9,10.8,9,31,10.8,IMO_MEPC380,verified
+J,42,21,14.4,11,31,0,IMO_MEPC380,verified

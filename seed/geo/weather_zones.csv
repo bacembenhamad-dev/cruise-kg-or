@@ -1,0 +1,9 @@
+id,name,lon_min,lat_min,lon_max,lat_max,source_id
+LION,Golfe du Lion,3.0,41.8,6.5,43.7,ASSUMPTION
+LIGURE,Mer Ligure,6.5,42.9,10.4,44.6,ASSUMPTION
+BALEARES,Mer des Baléares,-0.5,38.5,3.0,42.5,ASSUMPTION
+SARDAIGNE_O,Mer de Sardaigne,3.0,37.5,8.4,41.8,ASSUMPTION
+CANAL_SARDAIGNE,Canal de Sardaigne,8.4,36.6,11.5,38.9,ASSUMPTION
+TYRRH_N,Tyrrhénienne nord,9.5,40.6,14.8,42.9,ASSUMPTION
+TYRRH_S,Tyrrhénienne sud,11.5,37.9,16.5,40.6,ASSUMPTION
+SICILE,Canal de Sicile,11.5,35.0,16.5,37.9,ASSUMPTION

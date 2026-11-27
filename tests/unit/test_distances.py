@@ -5,15 +5,7 @@ import pytest
 
 from cruise.data.distances import load_distance_matrix, triangle_violations
 from cruise.data.geo import haversine_nm
-
-LEGS = [
-    ("MRS", "BCN"),
-    ("BCN", "LGO"),
-    ("LGO", "PMO"),
-    ("PMO", "NAP"),
-    ("NAP", "LIV"),
-    ("LIV", "MRS"),
-]
+from tests.constants import LEGS
 
 
 @pytest.fixture(scope="module")
