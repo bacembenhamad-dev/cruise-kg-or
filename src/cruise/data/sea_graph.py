@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import shapely
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, box
 from shapely.geometry.base import BaseGeometry
 
 from cruise.config import load_config
@@ -16,6 +16,7 @@ from cruise.data.fleet import load_ports
 from cruise.data.geo import EARTH_RADIUS_NM, buffer_nm
 from cruise.data.seed_files import SEED_DIR, SeedError
 from cruise.data.zones import BBox, load_land
+from cruise.models.dijkstra import shortest_path
 
 # Half set of the 16-neighbour stencil as (di, dj) = (lon steps, lat steps); undirected.
 LANE_OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)]
@@ -211,3 +212,13 @@ def load_sea_graph(
     )
     tmp.replace(path)
     return g
+
+
+def route_geometry(graph: SeaGraph, a: str, b: str) -> tuple[float, LineString]:
+    """Shortest sea route between port nodes `a` and `b`.
+
+    Returns (sea_nm, line) with the line's coordinates in (lon, lat) order from `a` to `b`.
+    Raises NoRoute when the graph has no path.
+    """
+    nm, path = shortest_path(graph.adjacency(), graph.index[a], graph.index[b])
+    return nm, LineString(np.column_stack([graph.lon[path], graph.lat[path]]))
