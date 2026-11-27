@@ -16,8 +16,8 @@ env/
 !.env.example
 
 # Data & artifacts — regenerable / too large
-data/
-outputs/
+/data/
+/outputs/
 *.csv
 !seed/
 !seed/**

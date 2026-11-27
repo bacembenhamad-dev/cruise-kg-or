@@ -85,3 +85,9 @@ def test_provenance_of_la_goulette_lists_both_sources(seeded):
 def test_provenance_rejects_unknown_label(seeded):
     with pytest.raises(ValueError, match="label"):
         provenance(seeded, "Port) DETACH DELETE (x", "id", "LGO")
+
+
+@pytest.mark.integration
+def test_provenance_rejects_unknown_label_with_none_key(seeded):
+    with pytest.raises(ValueError, match="label"):
+        provenance(seeded, "Port {id: 'LGO'}) RETURN 'INJECTED' AS id //", None, "LGO")

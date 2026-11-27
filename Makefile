@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int seed shell
+.PHONY: build up down lock lint format test test-int check-clean seed shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -28,6 +28,10 @@ test:       ## unit tests (no Neo4j needed)
 
 test-int:   ## integration tests against Neo4j (starts it if needed)
 	$(RUN) dev uv run pytest -m integration
+
+check-clean: ## unit tests on a clean copy of HEAD (catches files git does not track)
+	git archive --format=tar HEAD | MSYS_NO_PATHCONV=1 docker run --rm -i -e PYTHONPATH=/w/src \
+		-w /w cruise-kg-or-dev sh -c "tar -x && uv run pytest -q -m unit"
 
 seed:       ## load seed/ into Neo4j
 	$(RUN) dev uv run python -m cruise.kg.seed

@@ -53,6 +53,15 @@ def test_published_route_legs_in_order(clean_db):
 
 
 @pytest.mark.integration
+def test_reseed_keeps_nodes_the_seed_does_not_own(clean_db):
+    seed_graph(clean_db)
+    clean_db.execute_query("CREATE (:Source {id: 'RUNTIME_WEATHER_SNAPSHOT'})")
+    seed_graph(clean_db)
+    q = "MATCH (s:Source {id: 'RUNTIME_WEATHER_SNAPSHOT'}) RETURN count(s) AS c"
+    assert _count(clean_db, q) == 1
+
+
+@pytest.mark.integration
 def test_reseed_drops_rows_removed_from_seed(clean_db, tmp_path):
     seed_graph(clean_db)
     seed = tmp_path / "seed"

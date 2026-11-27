@@ -149,7 +149,7 @@ def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:
     Raises:
         ValueError: for a label/key pair outside the whitelist.
     """
-    if PROVENANCE_KEYS.get(label) != key:
+    if label not in PROVENANCE_KEYS or PROVENANCE_KEYS[label] != key:
         raise ValueError(f"provenance: unsupported label/key {label!r}/{key!r}")
     rows, _, _ = driver.execute_query(
         f"MATCH (n:{label} {{{key}: $value}}) "  # label/key whitelisted above

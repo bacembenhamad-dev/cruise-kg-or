@@ -24,7 +24,8 @@ from cruise.data.seed_files import SEED_DIR, load_sources, read_seed_csv
 from cruise.kg.driver import apply_schema, get_driver
 
 ROUTE_ID = "MSC-MERAVIGLIA-2026-07-20"
-# (label, key) of seed-owned nodes; nodes whose key is no longer in seed/ are deleted.
+# (label, key) of seed-owned nodes (flagged seeded = true); those whose key left seed/ are
+# deleted. Nodes created at runtime (no flag) are never touched.
 SEEDED_NODES = (
     ("Source", "id"),
     ("Ship", "imo"),
@@ -104,17 +105,21 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
         rid=route_id,
     )
     tx.run(
-        "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO]->() "
-        "WHERE a:Ship OR a:Port OR a:PortConstraint OR a:Regulation DELETE x"
+        "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO]->(b) "
+        "WHERE a.seeded AND b.seeded DELETE x"
     )
     for label, key in SEEDED_NODES:  # fixed internal names, not user input
         tx.run(
-            f"MATCH (n:{label}) WHERE NOT n.{key} IN $keys DETACH DELETE n", keys=d["keys"][label]
+            f"MATCH (n:{label}) WHERE n.seeded AND NOT n.{key} IN $keys DETACH DELETE n",
+            keys=d["keys"][label],
         )
 
-    tx.run("UNWIND $rows AS r MERGE (s:Source {id: r.id}) SET s += r", rows=d["sources"])
     tx.run(
-        "MERGE (s:Ship {imo: $imo}) SET s += $props WITH s "
+        "UNWIND $rows AS r MERGE (s:Source {id: r.id}) SET s += r, s.seeded = true",
+        rows=d["sources"],
+    )
+    tx.run(
+        "MERGE (s:Ship {imo: $imo}) SET s += $props, s.seeded = true WITH s "
         "UNWIND $sources AS sid MATCH (src:Source {id: sid}) MERGE (s)-[:SOURCED_FROM]->(src)",
         imo=d["imo"],
         props=d["ship"],
@@ -123,7 +128,7 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
     tx.run(
         "UNWIND $rows AS r MERGE (p:Port {id: r.id}) "
         "SET p.name = r.name, p.country = r.country, p.eu = r.eu, p.tender_only = r.tender_only, "
-        "    p.location = point({latitude: r.lat, longitude: r.lon}) "
+        "    p.location = point({latitude: r.lat, longitude: r.lon}), p.seeded = true "
         "WITH p, r MATCH (s:Source {id: r.source_id}) "
         "MERGE (p)-[:SOURCED_FROM {field: 'location'}]->(s)",
         rows=d["ports"],
@@ -137,13 +142,14 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
     tx.run(
         "UNWIND $rows AS r MERGE (c:PortConstraint {id: r.id}) "
         "SET c.port_id = r.port_id, c.type = r.type, c.value = r.value, c.unit = r.unit, "
-        "    c.status = r.status "
+        "    c.status = r.status, c.seeded = true "
         "WITH c, r MATCH (p:Port {id: r.port_id}), (s:Source {id: r.source_id}) "
         "MERGE (p)-[:HAS_CONSTRAINT]->(c) MERGE (c)-[:SOURCED_FROM]->(s)",
         rows=d["constraints"],
     )
     tx.run(
-        "UNWIND $rows AS r MERGE (g:Regulation {id: r.id}) SET g = r.props WITH g, r "
+        "UNWIND $rows AS r MERGE (g:Regulation {id: r.id}) "
+        "SET g = r.props, g.seeded = true WITH g, r "
         "UNWIND r.sources AS sid MATCH (s:Source {id: sid}) MERGE (g)-[:SOURCED_FROM]->(s)",
         rows=d["regulations"],
     )
