@@ -1,0 +1,37 @@
+scenario_id: jul_2025
+kind: replay
+window_start: 2025-07-20T00:00
+window_end: 2025-07-27T23:00
+replay_t0: 2025-07-20T17:00
+lattice_deg: 0.5
+n_points: 459
+variables:
+  wave_height: m
+  wave_direction: deg
+  wave_period: s
+  swell_wave_height: m
+  wind_speed_10m: kn
+  wind_direction_10m: deg
+  wind_gusts_10m: kn
+endpoints:
+  marine: https://marine-api.open-meteo.com/v1/marine
+  wind: https://archive-api.open-meteo.com/v1/archive
+models:
+  marine: meteofrance_wave
+  wind: ecmwf_ifs
+retrieved_at: '2026-11-27T15:33:07Z'
+raw_sha256:
+  marine_00.json.gz: dd976db608de61a4ec09d8e327528011d1d117a824de66fb18165fe59eb1ce9d
+  marine_01.json.gz: f6ad3b89aa4a2c3660fbb7c5b53f39b1f61fb56c28c10585c2769322911672e1
+  marine_02.json.gz: 929c0eb69d9c1188a70542adf09e13e397cd326fc9d77679ad6f9b2eca9aba5e
+  marine_03.json.gz: 0987e004ee45c662ad465d39befd921af907a33b2be93081e3b2956296cacaf8
+  marine_04.json.gz: 0c5bef0d4ca7f6693f0958f19b3faa7b6fb2e48480447a0a5e393f8eb20cbb10
+  wind_00.json.gz: 3462ad193dd295ad2e2da56c721a6a39b32f391b5e34809a12885b9475ae75e4
+  wind_01.json.gz: c1562e416bed3452b6f28d01504f7097241f46dfff8bdec718994a7fc253c961
+  wind_02.json.gz: a46eb27eaec62bea5559c16a823962223481d9da8ee73fbaac943dc0598e2eea
+  wind_03.json.gz: f125cfc8c4f532923bf1bf06205e3279f1d9ba38f8aab085ed3458fcb058649a
+  wind_04.json.gz: 1d506dc96aad5c592309994ce4a2063b6e592836deb7687a64a3267a88ff75a1
+attribution: Weather data by Open-Meteo.com (CC BY 4.0), https://open-meteo.com/en/licence
+http_requests: 10
+wind_max_cell_offset_deg: 0.1818179999999998
+fields_sha256: 7d8d4667e4337e4553cd6b03a3baf9b64201306e79dd866ab066a20a44206390

@@ -1,0 +1,37 @@
+scenario_id: mistral_2025_03
+kind: replay
+window_start: 2025-03-29T00:00
+window_end: 2025-04-05T23:00
+replay_t0: 2025-03-29T12:00
+lattice_deg: 0.5
+n_points: 459
+variables:
+  wave_height: m
+  wave_direction: deg
+  wave_period: s
+  swell_wave_height: m
+  wind_speed_10m: kn
+  wind_direction_10m: deg
+  wind_gusts_10m: kn
+endpoints:
+  marine: https://marine-api.open-meteo.com/v1/marine
+  wind: https://archive-api.open-meteo.com/v1/archive
+models:
+  marine: meteofrance_wave
+  wind: ecmwf_ifs
+retrieved_at: '2026-11-27T15:32:34Z'
+raw_sha256:
+  marine_00.json.gz: 3886a8d93799d94676d6fcb0be6a0f203f786089992ee0ac735922a3f6cfef87
+  marine_01.json.gz: 09bef57d59bcca1fc9f08e366b931546005b4abcc9a19fc443c05fd3cbb4ed74
+  marine_02.json.gz: 060f1733ba12ee50c65c24f6f734e0e010a7ce3e8d29891a19eec0bb3bfaad57
+  marine_03.json.gz: 26a8a71ec24375956ea39871187f027ed7d645b9fbb9b2fb1c0dcd6c4cb0610e
+  marine_04.json.gz: 3fac46c68580be9fdf77850adf63f8b0427a3f7aa24953dac7122777c5e253e5
+  wind_00.json.gz: ee4c8e50e515a6f6038b059d6a062d3769c1b50946d7dc3e80ec42bc0a0eddd2
+  wind_01.json.gz: 7d5016bf21e79612e3e50e9ce159b3ee155259b23920d175e5deaa4c66216f57
+  wind_02.json.gz: dcbbd67e94e7f0a6bcfa0c21f065f1e57e3501dab30020a4605a9b68e40e638d
+  wind_03.json.gz: 0d395e08054816018847a51fe265fcdc7191f7d4a573f1900f74f21013b736bd
+  wind_04.json.gz: 446cbd2468c67b7bb2748f2a14861fe32455a8fec9c1a05561b33bce766b11b2
+attribution: Weather data by Open-Meteo.com (CC BY 4.0), https://open-meteo.com/en/licence
+http_requests: 10
+wind_max_cell_offset_deg: 0.1818179999999998
+fields_sha256: 5c6c80855678e1d86d317fd044cc83b3c64084c4164f2d7cd85febf2e57583b3

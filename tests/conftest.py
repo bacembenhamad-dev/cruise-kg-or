@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 
@@ -42,3 +43,20 @@ def sea_graph():
     from cruise.data.sea_graph import load_sea_graph
 
     return load_sea_graph()
+
+
+@pytest.fixture(scope="session")
+def scen():
+    """The three frozen weather scenarios."""
+    from cruise.weather.snapshot import load_scenarios
+
+    return load_scenarios()
+
+
+@pytest.fixture(scope="session")
+def lion_points(scen, wzones):
+    """Indices of the lattice points inside the LION weather zone."""
+    import shapely
+
+    s = scen["mistral_2025_03"]
+    return np.flatnonzero(shapely.contains_xy(wzones["LION"].geometry, s.lon, s.lat))

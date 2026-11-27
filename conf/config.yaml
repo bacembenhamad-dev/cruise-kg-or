@@ -41,3 +41,8 @@ weather:
     model: ecmwf_ifs
     variables: [wind_speed_10m, wind_direction_10m, wind_gusts_10m]
     extra: {wind_speed_unit: kn}
+  scenarios:
+    # Replays: 2025 fields shifted onto the 2026 cruise timeline (T0 = Marseille 19:00 CEST = 17:00 UTC).
+    jul_2025: {kind: replay, start: "2025-07-20", end: "2025-07-27", replay_t0: "2025-07-20T17:00"}
+    mistral_2025_03: {kind: replay, start: "2025-03-29", end: "2025-04-05", replay_t0: "2025-03-29T12:00"}
+    calm: {kind: synthetic, replay_t0: "2026-07-20T17:00", hours: 192}

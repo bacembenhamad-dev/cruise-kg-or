@@ -144,6 +144,16 @@ def load_snapshot(out_dir: Path) -> WeatherSnapshot:
     )
 
 
+def load_scenarios(root: Path = Path("scenarios/weather")) -> dict[str, WeatherSnapshot]:
+    """Load every frozen scenario folder under root, keyed by folder name."""
+    root = Path(root)
+    if not root.is_dir():
+        raise SnapshotError(f"no scenario folder: {root}")
+    return {
+        d.name: load_snapshot(d) for d in sorted(root.iterdir()) if (d / _MANIFEST_FILE).exists()
+    }
+
+
 def index_at(snap: WeatherSnapshot, hour_from_t0: float) -> int:
     """Nearest time index of `replay_t0 + hour_from_t0`; never clamps, never interpolates.
 
