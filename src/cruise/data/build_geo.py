@@ -3,10 +3,16 @@
 Downloads ne_10m_land, ne_10m_minor_islands and ne_10m_admin_0_countries (v5.1.1, public
 domain) into data/cache/raw/, clips them to the sea_graph bbox grown by MARGIN_DEG and writes
 seed/geo/land_wmed.geojson (land + minor islands) and seed/geo/france_wmed.geojson.
+
+`--mpa` instead sends one Overpass query (OpenStreetMap, ODbL) for the Italian marine protected
+areas, caches the raw answer in data/cache/raw/it_mpa_overpass.json and writes the raw,
+unbuffered polygons to seed/geo/it_mpa_osm.geojson (`--from-cache` skips the request).
 """
 
+import argparse
 import io
 import json
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -14,17 +20,32 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import shapely
-from shapely.geometry import box, mapping, shape
+from shapely.geometry import LineString, box, mapping, shape
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import unary_union
+from shapely.ops import polygonize, unary_union
 
 from cruise.config import load_config
 from cruise.data.seed_files import SEED_DIR
+from cruise.data.zones import load_land
 
 BASE_URL = "https://naciscdn.org/naturalearth/10m"
 RAW_DIR = Path("data/cache/raw")
 SIMPLIFY_DEG = 0.0  # raise (<= 0.001) only if a GeoJSON exceeds 3 MB
 MARGIN_DEG = 1.0  # land past the bbox edge, so edge grid points fall inside land, not on its border
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_QUERY = """[out:json][timeout:180];
+area["ISO3166-1"="IT"][admin_level=2]->.it;
+(
+  relation["boundary"="protected_area"]["name"~"area marina protetta|AMP |parco sommerso|riserva marina|secche",i](area.it)(35,6,44.6,16.5);
+  relation["boundary"="protected_area"]["protection_title"~"marin",i](area.it)(35,6,44.6,16.5);
+  relation["boundary"="national_park"]["name"~"arcipelago",i](area.it)(35,6,44.6,16.5);
+);
+out geom;
+"""  # noqa: E501
+MPA_CACHE = "it_mpa_overpass.json"
+MPA_SIMPLIFY_DEG = 0.0005  # applied only if the GeoJSON exceeds MPA_MAX_BYTES
+MPA_MAX_BYTES = 3_000_000
 
 BBox = tuple[float, float, float, float]
 
@@ -117,5 +138,93 @@ def build(seed_dir: Path = SEED_DIR, raw_dir: Path = RAW_DIR) -> None:
     _write_geojson(france, geo / "france_wmed.geojson", "france")
 
 
+def assemble_relation(rel: dict) -> BaseGeometry | None:
+    """Polygon (union of the closed rings) of an Overpass `out geom` relation, or None."""
+    lines = [
+        LineString([(p["lon"], p["lat"]) for p in m["geometry"]])
+        for m in rel.get("members", [])
+        if m.get("type") == "way" and len(m.get("geometry") or []) >= 2
+    ]
+    if not lines:
+        return None
+    pieces = list(polygonize(unary_union(lines)))
+    return unary_union(pieces) if pieces else None
+
+
+def _overpass(raw_dir: Path) -> dict:
+    """One POST of OVERPASS_QUERY; waits 60 s and retries at most twice on 429/504."""
+    import urllib.parse
+
+    body = urllib.parse.urlencode({"data": OVERPASS_QUERY}).encode()
+    req = urllib.request.Request(
+        OVERPASS_URL, data=body, headers={"User-Agent": "cruise-kg-or/0.1"}
+    )
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=240) as r:
+                raw = r.read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 504) or attempt == 2:
+                raise
+            time.sleep(60)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / MPA_CACHE).write_bytes(raw)
+    return json.loads(raw)
+
+
+def build_mpa(
+    seed_dir: Path = SEED_DIR, raw_dir: Path = RAW_DIR, from_cache: bool = False
+) -> tuple[int, list[str]]:
+    """Write seed/geo/it_mpa_osm.geojson; returns (relations returned, kept feature names)."""
+    cache = raw_dir / MPA_CACHE
+    data = json.loads(cache.read_text(encoding="utf-8")) if from_cache else _overpass(raw_dir)
+    land = load_land(seed_dir)
+    elements = [e for e in data["elements"] if e.get("type") == "relation"]
+    feats = []
+    for rel in sorted(elements, key=lambda e: e["id"]):
+        poly = assemble_relation(rel)
+        if poly is None or not poly.is_valid:
+            poly = shapely.make_valid(poly) if poly is not None else None
+        if poly is None or poly.difference(land).area <= 0:
+            continue
+        tags = rel.get("tags", {})
+        feats.append((str(tags.get("name", f"relation {rel['id']}")), rel["id"], tags, poly))
+
+    def write(tol: float) -> str:
+        features = []
+        for name, osm_id, tags, poly in feats:
+            g = poly.simplify(tol, preserve_topology=True) if tol else poly
+            g = shapely.set_precision(g, 1e-6)
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"name": name, "osm_id": int(osm_id), "tags": tags},
+                    "geometry": mapping(g),
+                }
+            )
+        return json.dumps(
+            {"type": "FeatureCollection", "features": features}, separators=(",", ":")
+        )
+
+    text = write(0.0)
+    if len(text.encode()) > MPA_MAX_BYTES:
+        text = write(MPA_SIMPLIFY_DEG)
+        print(f"it_mpa_osm.geojson > 3 MB: simplified with tolerance {MPA_SIMPLIFY_DEG} deg")
+    out = Path(seed_dir) / "geo" / "it_mpa_osm.geojson"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text + chr(10), encoding="utf-8")
+    return len(elements), [f[0] for f in feats]
+
+
 if __name__ == "__main__":
-    build()
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--mpa", action="store_true", help="Italian MPAs from Overpass (OSM)")
+    ap.add_argument("--from-cache", action="store_true", help="with --mpa: reuse the cached answer")
+    args = ap.parse_args()
+    if args.mpa:
+        n, names = build_mpa(from_cache=args.from_cache)
+        print(f"{n} relations returned, {len(names)} kept:")
+        print(chr(10).join(sorted(names)))
+    else:
+        build()

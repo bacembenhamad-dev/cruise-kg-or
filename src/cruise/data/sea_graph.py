@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,8 +16,8 @@ from cruise.config import load_config
 from cruise.data.fleet import load_ports
 from cruise.data.geo import EARTH_RADIUS_NM, buffer_nm
 from cruise.data.seed_files import SEED_DIR, SeedError
-from cruise.data.zones import BBox, load_land
-from cruise.models.dijkstra import shortest_path
+from cruise.data.zones import BBox, Zone, load_land
+from cruise.models.dijkstra import NoRoute, shortest_path
 
 # Half set of the 16-neighbour stencil as (di, dj) = (lon steps, lat steps); undirected.
 LANE_OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)]
@@ -222,3 +223,29 @@ def route_geometry(graph: SeaGraph, a: str, b: str) -> tuple[float, LineString]:
     """
     nm, path = shortest_path(graph.adjacency(), graph.index[a], graph.index[b])
     return nm, LineString(np.column_stack([graph.lon[path], graph.lat[path]]))
+
+
+def reachable_without(
+    graph: SeaGraph,
+    zone: Zone,
+    ports: Sequence[str] = ("MRS", "BCN", "LGO", "PMO", "NAP", "LIV"),
+) -> bool:
+    """True if every listed port reaches every other once the lanes crossing `zone` are removed.
+
+    Access links stay (D.M. 2 March 2012, art. 1 c. 1: the maritime authority may set other
+    limits for port entry and exit); only `lane` edges intersecting the zone are dropped.
+    """
+    segs = _segments(graph.lon, graph.lat, graph.edges[:, 0], graph.edges[:, 1])
+    shapely.prepare(zone.geometry)
+    keep = (graph.edge_kind == "access") | ~shapely.intersects(zone.geometry, segs)
+    adj: list[list[tuple[int, float]]] = [[] for _ in graph.ids]
+    for (a, b), w in zip(graph.edges[keep].tolist(), graph.nm[keep].tolist(), strict=True):
+        adj[a].append((b, w))
+        adj[b].append((a, w))
+    src = graph.index[ports[0]]
+    for p in ports[1:]:
+        try:
+            shortest_path(adj, src, graph.index[p])
+        except NoRoute:
+            return False
+    return True
