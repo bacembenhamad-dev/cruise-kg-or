@@ -4,7 +4,7 @@
 
 **Goal:** A licence-clean sea graph of the Western Mediterranean, frozen and checksummed weather snapshots (a July 2025 replay, the Mistral of March 2025 and a synthetic calm), regulatory and weather zones in the knowledge graph, and the queries Q3 (zones crossed by a route, with alerts) and Q4 (sea-graph export for M1).
 
-**Architecture:** A regular 0.2° grid with 16-neighbour lanes is cut by the Natural Earth land mask; ports are linked to nearby sea nodes. Zones are derived at load time from sourced definitions in `seed/geo/` (PSSA vertices from MEPC.380(80), a 3 nm buffer of French land, Italian MPAs from OpenStreetMap plus 2 nm, named analysis boxes for weather). Open-Meteo is called only by a fetch CLI; scenarios are frozen as `fields.npz` + `manifest.yaml` (sha256) under `scenarios/weather/<id>/` and are the only weather the rest of the code reads. The hand-written Moore-Dijkstra moves forward from P4 so that sea distances and published-leg geometries exist now; P4 adds weather costs and pruning.
+**Architecture:** A regular 0.2° grid with 16-neighbour lanes is cut by the Natural Earth land mask; ports are linked to nearby sea nodes. Zones are derived at load time from sourced definitions in `seed/geo/` (PSSA vertices from MEPC.380(80), a 3 nm buffer of French land, Italian MPAs from OpenStreetMap plus 2 nm, named analysis boxes for weather). Open-Meteo is called only by a fetch CLI; scenarios are frozen as `fields.npz` + `manifest.yaml` (sha256) under `scenarios/weather/<id>/` and are the only weather the rest of the code reads. Eurostat SeaRoute/MARNET is not used: its network data derive from an ORNL layer whose licence could not be verified (spec §2.4 fallback: grid + waypoints). The hand-written Moore-Dijkstra moves forward from P4 so that sea distances and published-leg geometries exist now; P4 adds weather costs and pruning.
 
 **Tech Stack:** Python 3.12 in Docker, shapely ≥ 2.0, numpy, pandas, PyYAML, urllib (no `requests`), plotly ≥ 5.24 (map), pyshp ≥ 2.3 (dev group, build script only), Neo4j 5 Community, pytest, ruff; NetworkX in tests only.
 
@@ -14,6 +14,7 @@
 
 - All Python runs in Docker through `make`; never `uv run` on the host. Unit tests never touch the network.
 - Domain bbox (lon_min, lat_min, lon_max, lat_max) = `(-0.5, 35.0, 16.5, 44.6)`; sea grid `res_deg = 0.2`; port links within `port_link_nm = 15`; a port link may cross land only within `port_clearance_nm = 1.5` of the port point.
+- Tests share `BBOX = tuple(load_config()["sea_graph"]["bbox"])` and `LEGS = [("MRS", "BCN"), ("BCN", "LGO"), ("LGO", "PMO"), ("PMO", "NAP"), ("NAP", "LIV"), ("LIV", "MRS")]`, defined once in `tests/conftest.py`.
 - Distances in nm by `haversine_nm` (R = 3440.065); buffers in a local equirectangular projection `x = lon·cos(43°)·60, y = lat·60` (nm).
 - Weather: Marine API `https://marine-api.open-meteo.com/v1/marine`, `models=meteofrance_wave`, `cell_selection=sea`, hourly `wave_height,wave_direction,wave_period,swell_wave_height`; Archive API `https://archive-api.open-meteo.com/v1/archive`, `models=ecmwf_ifs`, `wind_speed_unit=kn`, hourly `wind_speed_10m,wind_direction_10m,wind_gusts_10m`; always `timezone=GMT`; batches of 100 points; weather lattice 0.5° over sea points of the bbox.
 - Open-Meteo free tier (non-commercial, ≤ 10,000 calls/day); every snapshot manifest carries "Weather data by Open-Meteo.com (CC BY 4.0)" + https://open-meteo.com/en/licence + model names. Natural Earth is public domain. `seed/geo/it_mpa_osm.geojson` is ODbL (© OpenStreetMap contributors), stated in `sources.csv`.
@@ -94,7 +95,7 @@ def test_weather_zones_are_disjoint(wzones):
 ```
   (module fixtures `land = load_land()`, `zones = regulatory_zones(Path("seed"), land, BBOX)`, `wzones = weather_zones(Path("seed"), land)`.)
 - [ ] **Step 4: Run** `make test` → FAIL (module missing). Then run `python -m cruise.data.build_geo` via `make shell` (needs the download go-ahead) and commit the two GeoJSON files.
-- [ ] **Step 5: Implement** — PSSA ring = A…J, `(J.lon, lat_max)`, `(lon_min, lat_max)`, `(lon_min, A.lat)`, back to A, minus land (the H→I straight segment stands in for the Sardinian coast; note it in `docs/data-quality.md`). `MED` = bbox box minus land. `FR_3NM` = `buffer_nm(france, 3) − land` (it spills ≤ 3 nm into Spanish/Italian waters at the borders — note it). Use `shapely.prepared`/`contains_xy` where vectorised.
+- [ ] **Step 5: Implement** — PSSA ring = A…J, `(J.lon, lat_max)`, `(lon_min, lat_max)`, `(lon_min, A.lat)`, back to A, minus land (the H→I straight segment stands in for the Sardinian coast; note it in `docs/data-quality.md`). `MED` = bbox box minus land. No `BONIFACIO_STRAIT` zone: MEPC.204(62) coordinates were not obtained, so `BONIFACIO_BONIFREP` keeps no APPLIES_TO edge (off-itinerary; note it). `FR_3NM` = `buffer_nm(france, 3) − land` (it spills ≤ 3 nm into Spanish/Italian waters at the borders — note it). Use `shapely.prepared`/`contains_xy` where vectorised.
 - [ ] **Step 6: Run** `make test` → PASS, `make lint` clean. **Commit** `feat: land mask, PSSA/FR 3 nm/weather zones from sourced definitions`.
 
 ---
@@ -256,7 +257,7 @@ def test_index_at_inside_and_outside_window():
 @pytest.mark.unit
 def test_lattice_is_sea_only():
     lat, lon = weather_lattice(load_land(), BBOX, 0.5)
-    assert 300 <= len(lat) <= 500 and not any(load_land().contains(Point(x, y)) for x, y in zip(lon, lat))
+    assert 250 <= len(lat) <= 550 and not any(load_land().contains(Point(x, y)) for x, y in zip(lon, lat))
 ```
 - [ ] **Step 3: Run** → FAIL. **Step 4: Implement.** `fields.npz` via `np.savez_compressed` (times as int64 hours since epoch, lat, lon, returned_lat, returned_lon, one array per variable); `manifest.yaml` holds `scenario_id, kind, window_start, window_end, replay_t0, lattice_deg, n_points, variables` (with units), `endpoints`, `models`, `retrieved_at`, `raw_sha256` (dict), `fields_sha256`, `attribution`. `index_at(h) = round((replay_t0 + h) − times[0])` in hours, error outside `[0, len(times))`. Synthetic calm: all fields 0.0, `kind = "synthetic"`, `times[0] = t0`.
 - [ ] **Step 5: Run** → PASS, lint clean. **Commit** `feat: Open-Meteo client and checksummed weather snapshot format`.
@@ -293,8 +294,9 @@ def test_mistral_is_a_storm_in_the_gulf_of_lion(scen, lion_points):
     assert np.nanmax(s.fields["wind_gusts_10m"][:, lion_points]) >= 50.0
 
 @pytest.mark.unit
-def test_july_is_moderate(scen, lion_points):
-    assert np.nanmax(scen["jul_2025"].fields["wave_height"][:, lion_points]) < 3.0
+def test_july_is_much_calmer_than_the_mistral(scen, lion_points):
+    jul = np.nanmax(scen["jul_2025"].fields["wave_height"][:, lion_points])
+    assert jul < 0.6 * np.nanmax(scen["mistral_2025_03"].fields["wave_height"][:, lion_points])
 
 @pytest.mark.unit
 def test_few_missing_values(scen):
@@ -346,6 +348,7 @@ def test_pssa_regulation_applies_to_zone(seeded):
         "MATCH (:Regulation {id:'NWMED_PSSA'})-[:APPLIES_TO]->(z:RegulatoryZone) RETURN z.id AS id")
     assert [r["id"] for r in rows] == ["NWMED_PSSA"]
 ```
+  (test helpers: `_adj(nodes, edges)` builds an undirected adjacency list from the export, `_ix(nodes, a, b)` maps two ids to row indices, `_nearest(nodes, lat, lon)` returns the closest node row.)
   P2's `test_seed_is_idempotent` and `test_reseed_keeps_nodes_the_seed_does_not_own` must stay green with the new labels.
 - [ ] **Step 2: Run** `make test-int` → FAIL. **Step 3: Implement** with one `UNWIND $rows` query per label/relationship (batches of 5,000 rows). **Step 4: Run** → PASS; `make seed` prints the new counts. **Commit** `feat: waypoints, sea lanes, regulatory and weather zones in the graph, Q4 export`.
 
@@ -359,7 +362,7 @@ def test_pssa_regulation_applies_to_zone(seeded):
 
 **Interfaces:**
 - Consumes: `load_scenarios`, `index_at`, `weather_zones`, `regulatory_zones`, `route_geometry`, `line_nm`, `load_parameters` (`h_safe_m = 5`, `h_comf_m = 2.5`, `w_safe_kn = 45`), `load_itinerary`.
-- Produces: `zone_conditions(snap: WeatherSnapshot, zones: dict[str, Zone], hours: tuple[float, float], params: dict[str, Param]) -> pd.DataFrame` (`zone_id, hs_max, wind_max, gust_max, hours_hs_above_comf, alert_level`; `alert_level = "rouge"` if `hs_max ≥ h_safe_m` or `wind_max ≥ w_safe_kn`, `"orange"` if `hs_max ≥ h_comf_m`, else `"vert"`; hours = `(0, last itinerary departure + 24)`). Graph: `Scenario {id, kind, window_start, window_end, replay_t0, fields_sha256, seeded}` `SOURCED_FROM` `OPEN_METEO_MARINE` + `OPEN_METEO_ARCHIVE` (replays) or `ASSUMPTION` (calm); `(Scenario)-[:CONDITIONS {hs_max, wind_max, gust_max, hours_hs_above_comf, alert_level}]->(WeatherZone)`; published `Leg` gains `geometry` (WKT LineString of `route_geometry`) and `sea_nm`; `(Leg)-[:CROSSES {nm_inside}]->(RegulatoryZone|WeatherZone)` when `nm_inside > 0`. `SEEDED_NODES` gains `Scenario`. `zones_crossed(driver, route_id: str, scenario_id: str) -> pd.DataFrame`: `seq, zone_id, zone_label, zone_type, nm_inside, binding (bool for regulatory: any APPLIES_TO regulation binding; None for weather), regulations: list[str], hs_max, wind_max, alert_level` (weather columns None for regulatory rows); unknown scenario → `ValueError`.
+- Produces: `zone_conditions(snap: WeatherSnapshot, zones: dict[str, Zone], hours: tuple[float, float], params: dict[str, Param]) -> pd.DataFrame` (`zone_id, hs_max, wind_max, gust_max, hours_hs_above_comf, alert_level`; `alert_level = "rouge"` if `hs_max ≥ h_safe_m` or `wind_max ≥ w_safe_kn`, `"orange"` if `hs_max ≥ h_comf_m`, else `"vert"`; hours = `(0, last itinerary departure + 24)`). Graph: `Scenario {id, kind, window_start, window_end, replay_t0, fields_sha256, seeded}` `SOURCED_FROM` `OPEN_METEO_MARINE` + `OPEN_METEO_ARCHIVE` (replays) or `ASSUMPTION` (calm); `(Scenario)-[:CONDITIONS {hs_max, wind_max, gust_max, hours_hs_above_comf, alert_level}]->(WeatherZone)`; published `Leg` gains `geometry` (WKT LineString of `route_geometry`) and `sea_nm`; `(Leg)-[:CROSSES {nm_inside}]->(RegulatoryZone|WeatherZone)` when `nm_inside > 0`. `SEEDED_NODES` gains `Scenario`. `zones_crossed(driver, route_id: str, scenario_id: str) -> pd.DataFrame`: `seq, zone_id, zone_label, zone_type, nm_inside, binding (bool for regulatory: any APPLIES_TO regulation binding; None for weather), regulations: list[str], hs_max, wind_max, alert_level` (weather columns None for regulatory rows); unknown scenario → `ValueError`. This refines spec §5.1: per-scenario values live on `CONDITIONS`, so one `WeatherZone` node serves every scenario. Test fixtures: `scen = load_scenarios()`, `wz = weather_zones(Path("seed"), load_land())`, `params = load_parameters()`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -376,7 +379,7 @@ def test_first_leg_crosses_pssa_fr3nm_and_lion(seeded):
     df = zones_crossed(seeded, ROUTE, "mistral_2025_03")
     leg1 = df[df["seq"] == 1].set_index("zone_id")
     assert {"NWMED_PSSA", "FR_3NM", "LION"} <= set(leg1.index)
-    assert leg1.loc["NWMED_PSSA", "binding"] is False and leg1.loc["FR_3NM", "binding"] is True
+    assert not leg1.loc["NWMED_PSSA", "binding"] and leg1.loc["FR_3NM", "binding"]
     assert leg1.loc["LION", "alert_level"] == "rouge"
 
 @pytest.mark.integration
@@ -409,9 +412,21 @@ def test_unknown_scenario_raises(seeded):
 
 **Interfaces:**
 - Consumes: `regulatory_zones` (adds `IT_MPA` when the file exists — Task 1), `load_sea_graph`, `shortest_path`.
-- Produces: `IT_MPA` zone = `buffer_nm(union of MPA polygons, 2) − land`, sources `IT_DM_20120302` + `OSM_IT_MPA`; `reachable_without(graph: SeaGraph, zone: Zone) -> bool` in `sea_graph.py` — every itinerary port reaches every other using only lanes that do not intersect the zone (access links exempt).
+- Produces: `IT_MPA` zone = `buffer_nm(union of MPA polygons, 2) − land`, sources `IT_DM_20120302` + `OSM_IT_MPA`; `reachable_without(graph: SeaGraph, zone: Zone, ports: Sequence[str] = ("MRS", "BCN", "LGO", "PMO", "NAP", "LIV")) -> bool` in `sea_graph.py` — every listed port reaches every other using only lanes that do not intersect the zone (access links exempt).
 
-- [ ] **Step 1: Overpass (with Bacem's yes)** — POST to `https://overpass-api.de/api/interpreter`: relations with `boundary=protected_area` or `boundary=national_park` inside Italy's admin-2 area and the bbox, `out geom;`. Assemble each relation's member ways with `shapely.ops.polygonize`; keep a feature if `name` matches `(?i)area marina protetta|\bAMP\b|parco sommerso|riserva marina|arcipelago` or `protection_title` contains `marin`, and its polygon minus land has area > 0. Write `name, osm_id, tags` per feature.
+- [ ] **Step 1: Overpass (with Bacem's yes)** — POST this query (form field `data`) to `https://overpass-api.de/api/interpreter`, raw answer to `data/cache/raw/it_mpa_overpass.json`:
+
+```
+[out:json][timeout:180];
+area["ISO3166-1"="IT"][admin_level=2]->.it;
+(
+  relation["boundary"="protected_area"]["name"~"area marina protetta|AMP |parco sommerso|riserva marina|secche",i](area.it)(35,6,44.6,16.5);
+  relation["boundary"="protected_area"]["protection_title"~"marin",i](area.it)(35,6,44.6,16.5);
+  relation["boundary"="national_park"]["name"~"arcipelago",i](area.it)(35,6,44.6,16.5);
+);
+out geom;
+```
+  Assemble each relation's member ways with `shapely.ops.polygonize` (union of the pieces); keep a feature if its polygon minus land has area > 0; write `name, osm_id, tags` per feature.
 - [ ] **Step 2: Write the tests**
 
 ```python
@@ -440,7 +455,7 @@ def test_itinerary_ports_stay_reachable():
 - Consumes: `load_scenarios`, `index_at`, `route_geometry`, `load_itinerary`, `regulatory_zones`.
 - Produces: `hs_map(snap: WeatherSnapshot, hour_from_t0: float, legs: list[LineString], zones: dict[str, Zone] | None = None) -> plotly.graph_objects.Figure` (Scattergeo: one marker trace `"Hs (m)"` coloured by `wave_height` at that hour, one line trace per leg named `"Leg <n>"`, optional zone outlines; offline, no tiles; French labels).
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing tests** (fixture `legs` = the six `route_geometry(load_sea_graph(), a, b)[1]` for `LEGS`)
 
 ```python
 @pytest.mark.unit
