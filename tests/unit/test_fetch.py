@@ -1,3 +1,5 @@
+import gzip
+import json
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
@@ -6,6 +8,7 @@ import pytest
 from cruise.config import load_config
 from cruise.weather import fetch
 from cruise.weather.openmeteo import OpenMeteoError
+from cruise.weather.snapshot import SnapshotError
 
 
 def _fake(hours_by_api):
@@ -104,6 +107,13 @@ def test_from_cache_rebuilds_without_http_and_keeps_retrieved_at(monkeypatch, tm
     assert again["retrieved_at"] == first["retrieved_at"] and again["rebuilt_at"]
     assert again["dropped_points"] == first["dropped_points"]
     assert again["http_requests"] == first["http_requests"]
-    (tmp_path / "r" / "t" / "wind_00.json.gz").write_bytes(b"")
-    with pytest.raises(Exception):  # noqa: B017 - corrupt raw file must not load
+    raw = tmp_path / "r" / "t" / "wind_00.json.gz"
+    good = raw.read_bytes()
+    other = json.loads(gzip.decompress(good))
+    other[0]["hourly"]["wind_speed_10m"][0] = 99.0
+    raw.write_bytes(gzip.compress(json.dumps(other).encode(), mtime=0))
+    with pytest.raises(SnapshotError, match="sha256"):
+        fetch.fetch_scenario("t", cfg, from_cache=True, **kw)
+    raw.write_bytes(b"")
+    with pytest.raises(json.JSONDecodeError):
         fetch.fetch_scenario("t", cfg, from_cache=True, **kw)
