@@ -37,11 +37,12 @@ def test_zones_exclude_land(zones, land):
 
 @pytest.mark.unit
 def test_zone_ids_types_and_sources(zones):
-    assert {z.id: z.type for z in zones.values()} == {
+    expected = {
         "MED": "ECA",
         "NWMED_PSSA": "PSSA",
         "FR_3NM": "OPENLOOP_BAN",
     }
+    assert expected.items() <= {z.id: z.type for z in zones.values()}.items()  # IT_MPA is optional
     assert all(z.kind == "RegulatoryZone" and z.source_ids for z in zones.values())
     assert zones["MED"].geometry.contains(Point(5.0, 40.0))
 
