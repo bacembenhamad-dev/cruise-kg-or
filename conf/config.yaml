@@ -25,3 +25,5 @@ sea_graph:
   res_deg: 0.2
   port_link_nm: 15
   port_clearance_nm: 1.5
+  # La Spezia sits at the back of a gulf whose mouth the Natural Earth 1:10m coastline pinches; value assumed.
+  port_clearance_overrides_nm: {SPE: 3.0}

@@ -54,3 +54,16 @@ def test_real_graph(sea_graph):
     g = nx.Graph()
     g.add_edges_from(map(tuple, real.edges))
     assert nx.has_path(g, real.index["MRS"], real.index["LGO"])
+
+
+@pytest.mark.unit
+def test_spe_needs_its_clearance_override(land):
+    from cruise.config import load_config
+    from cruise.data.fleet import load_ports
+
+    s = load_config()["sea_graph"]
+    args = (land, load_ports(), tuple(s["bbox"]), s["res_deg"], s["port_link_nm"])
+    with pytest.raises(SeedError, match="SPE"):
+        build_sea_graph(*args, s["port_clearance_nm"], {})
+    g = build_sea_graph(*args, s["port_clearance_nm"], s["port_clearance_overrides_nm"])
+    assert "SPE" in g.index

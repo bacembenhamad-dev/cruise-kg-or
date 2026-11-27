@@ -20,9 +20,6 @@ from cruise.data.zones import BBox, load_land
 # Half set of the 16-neighbour stencil as (di, dj) = (lon steps, lat steps); undirected.
 LANE_OFFSETS = [(0, 1), (1, 0), (1, 1), (1, -1), (1, 2), (2, 1), (1, -2), (2, -1)]
 MAX_PORT_LINKS = 8
-# A port with no link at the nominal clearance (La Spezia: its gulf mouth clips every straight
-# segment to the 0.2 deg grid) is retried with the clearance disc doubled, then quadrupled.
-CLEARANCE_RETRIES = (1, 2, 4)
 CACHE_VERSION = 1
 
 
@@ -99,14 +96,15 @@ def build_sea_graph(
     res_deg: float,
     port_link_nm: float,
     port_clearance_nm: float,
+    clearance_overrides_nm: dict[str, float] | None = None,
 ) -> SeaGraph:
     """Build the grid graph over `bbox`, then attach every port with access links.
 
     Grid nodes inside land are dropped; a lane is kept only if both ends are sea and the
     segment does not touch land. A port links to up to 8 nearest grid nodes within
     `port_link_nm` whose segment stays clear of land once land is cut back by a
-    `port_clearance_nm` disc around the port (ports sit on the coast); if that finds nothing
-    the disc is doubled, then quadrupled. Raises SeedError naming a port that cannot be linked.
+    `port_clearance_nm` disc around the port (ports sit on the coast; `clearance_overrides_nm`
+    gives a per-port radius). Raises SeedError naming a port that cannot be linked.
     """
     shapely.prepare(land)
     ids, lon, lat, lanes = _grid_lanes(land, bbox, res_deg)
@@ -118,6 +116,7 @@ def build_sea_graph(
     p_ids, p_lat, p_lon = [], [], []
     acc_edges: list[tuple[int, int]] = []
     acc_nm: list[float] = []
+    overrides = clearance_overrides_nm or {}
     margin = port_link_nm / 60 * 2 + res_deg
     for k, row in enumerate(ports.itertuples(index=False)):
         pid, plat, plon = str(row.id), float(row.lat), float(row.lon)
@@ -126,16 +125,14 @@ def build_sea_graph(
         order = order[dist[order] <= port_link_nm]
         local = land.intersection(box(plon - margin, plat - margin, plon + margin, plat + margin))
         links: list[int] = []
-        for factor in CLEARANCE_RETRIES:
-            clear = local.difference(buffer_nm(Point(plon, plat), port_clearance_nm * factor))
-            for g in order:
-                if len(links) == MAX_PORT_LINKS:
-                    break
-                seg = shapely.linestrings([[plon, plat], [lon[g], lat[g]]])
-                if not shapely.intersects(clear, seg):
-                    links.append(int(g))
-            if links:
+        disc = overrides.get(pid, port_clearance_nm)
+        clear = local.difference(buffer_nm(Point(plon, plat), disc))
+        for g in order:
+            if len(links) == MAX_PORT_LINKS:
                 break
+            seg = shapely.linestrings([[plon, plat], [lon[g], lat[g]]])
+            if not shapely.intersects(clear, seg):
+                links.append(int(g))
         acc_edges += [(n_grid + k, g) for g in links]
         acc_nm += [float(dist[g]) for g in links]
         if not links:
@@ -198,6 +195,7 @@ def load_sea_graph(
         float(section["res_deg"]),
         float(section["port_link_nm"]),
         float(section["port_clearance_nm"]),
+        dict(section.get("port_clearance_overrides_nm") or {}),
     )
     cache_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.npz")
