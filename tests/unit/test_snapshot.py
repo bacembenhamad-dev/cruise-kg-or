@@ -59,6 +59,19 @@ def test_index_at_offset_and_off_grid():
 
 
 @pytest.mark.unit
+def test_index_at_half_hours_round_up():
+    snap = _calm()  # replay_t0 on the hour
+    assert index_at(snap, 0.5) == 1 and index_at(snap, 1.5) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("hour", [float("nan"), float("inf"), float("-inf")])
+def test_index_at_non_finite_hour_raises(hour):
+    with pytest.raises(SnapshotError, match="finite"):
+        index_at(_calm(), hour)
+
+
+@pytest.mark.unit
 def test_lattice_is_sea_only(land):
     lat, lon = weather_lattice(land, BBOX, 0.5)
     assert 250 <= len(lat) <= 550 and not any(land.contains(Point(x, y)) for x, y in zip(lon, lat))

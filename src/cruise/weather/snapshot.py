@@ -157,11 +157,16 @@ def load_scenarios(root: Path = Path("scenarios/weather")) -> dict[str, WeatherS
 def index_at(snap: WeatherSnapshot, hour_from_t0: float) -> int:
     """Nearest time index of `replay_t0 + hour_from_t0`; never clamps, never interpolates.
 
+    Half hours round up (h + 0.5 -> h + 1), the same way in every scenario.
+
     Raises:
-        SnapshotError: if the rounded index is outside [0, len(times)).
+        SnapshotError: if the hour is not finite or the index is outside [0, len(times)).
     """
-    offset = (np.datetime64(snap.replay_t0, "h") - snap.times[0]) / _H + float(hour_from_t0)
-    idx = int(round(offset))
+    hour = float(hour_from_t0)
+    if not np.isfinite(hour):
+        raise SnapshotError(f"hour {hour_from_t0} is not finite")
+    offset = (np.datetime64(snap.replay_t0, "h") - snap.times[0]) / _H + hour
+    idx = int(np.floor(offset + 0.5))
     if not 0 <= idx < len(snap.times):
         raise SnapshotError(
             f"hour {hour_from_t0} (index {idx}) outside the snapshot window of {len(snap.times)} h"
