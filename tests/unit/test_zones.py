@@ -48,6 +48,19 @@ def test_zone_ids_types_and_sources(zones):
 
 
 @pytest.mark.unit
+def test_zone_sources_cite_the_law_and_the_land_they_subtract(zones):
+    legal = {
+        "MED": "IMO_MEPC361",
+        "NWMED_PSSA": "IMO_MEPC380",
+        "FR_3NM": "FR_D213",
+        "IT_MPA": "IT_DM_20120302",
+    }
+    for zid, z in zones.items():  # every regulatory zone is clipped to Natural Earth sea
+        assert z.source_ids[0] == legal[zid] and "NATURAL_EARTH" in z.source_ids, zid
+    assert "OSM_IT_MPA" in zones["IT_MPA"].source_ids
+
+
+@pytest.mark.unit
 def test_weather_zones_are_disjoint(wzones):
     ids = list(wzones)
     for i, a in enumerate(ids):

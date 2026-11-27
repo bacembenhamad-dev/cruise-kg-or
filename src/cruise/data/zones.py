@@ -77,7 +77,8 @@ def regulatory_zones(seed_dir: Path, land: BaseGeometry, bbox: BBox) -> dict[str
     """The regulatory zones, all clipped to sea: MED (ECA), NWMED_PSSA, FR_3NM, IT_MPA.
 
     IT_MPA appears only once seed/geo/it_mpa_osm.geojson exists (raw MPA polygons from OSM,
-    buffered here by 2 nm).
+    buffered here by 2 nm). Every zone cites its legal source first and NATURAL_EARTH, whose
+    land is subtracted from it.
     """
     seed_dir = Path(seed_dir)
     zones = {
@@ -87,7 +88,7 @@ def regulatory_zones(seed_dir: Path, land: BaseGeometry, bbox: BBox) -> dict[str
             "ECA",
             "Mediterranean Sea SOx ECA",
             box(*bbox).difference(land),
-            ("IMO_MEPC361",),
+            ("IMO_MEPC361", "NATURAL_EARTH"),
         ),
         "NWMED_PSSA": Zone(
             "NWMED_PSSA",
@@ -95,7 +96,7 @@ def regulatory_zones(seed_dir: Path, land: BaseGeometry, bbox: BBox) -> dict[str
             "PSSA",
             "North-Western Mediterranean PSSA",
             _pssa_ring(seed_dir, bbox).difference(land),
-            ("IMO_MEPC380",),
+            ("IMO_MEPC380", "NATURAL_EARTH"),
         ),
     }
     france = _read_geojson(seed_dir / "geo" / "france_wmed.geojson")
@@ -115,7 +116,7 @@ def regulatory_zones(seed_dir: Path, land: BaseGeometry, bbox: BBox) -> dict[str
             "MPA_NOGO",
             "Italian marine protected areas, 2 nm",
             buffer_nm(_read_geojson(mpa_path), IT_MPA_BUFFER_NM).difference(land),
-            ("IT_DM_20120302", "OSM_IT_MPA"),
+            ("IT_DM_20120302", "OSM_IT_MPA", "NATURAL_EARTH"),
         )
     require_known_sources([s for z in zones.values() for s in z.source_ids], seed_dir, "zones")
     return zones
