@@ -6,7 +6,7 @@ from cruise.data.distances import load_distance_matrix
 from cruise.data.fleet import PortCall, load_itinerary
 from cruise.data.seed_files import SeedError
 from cruise.models.legs import itinerary_legs
-from cruise.models.routing import route_itinerary
+from cruise.models.routing import route_itinerary, route_leg
 from cruise.weather.sampling import graph_weather
 from tests.constants import ETS_2026, LEGS
 
@@ -58,6 +58,32 @@ def test_missing_ets_factor_names_the_leg(router, calm_gw, cm):
 
 
 @pytest.mark.unit
+def test_route_itinerary_passes_per_leg_inputs(router, calm_gw, cm):
+    legs = itinerary_legs(load_itinerary(), load_distance_matrix())
+    routes = route_itinerary(router, calm_gw, cm, legs, ETS_2026, h_max_m=5.0, w_max_kn=45.0)
+    assert [r.t_dep_h for r in routes] == [leg.t_dep_h for leg in legs]
+    assert [r.v_kn for r in routes] == [leg.v_kn for leg in legs]
+    leg = legs[1]
+    full = route_leg(
+        router,
+        calm_gw,
+        cm,
+        leg.a,
+        leg.b,
+        t_dep_h=leg.t_dep_h,
+        v_kn=leg.v_kn,
+        ets_factor=1.0,
+        h_max_m=5.0,
+        w_max_kn=45.0,
+    )
+    half = routes[1]
+    assert full.path == half.path
+    assert full.cost_eur > half.cost_eur
+    gap = cm.cf_fuel * cm.eua_eur * 0.5 * half.fuel_t
+    assert full.cost_eur - half.cost_eur == pytest.approx(gap)
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("sid", ["jul_2025", "mistral_2025_03"])
 def test_replay_routes_have_weather_and_converged_ones_respect_the_limits(
     sid, router, cm, scen, sea_graph
@@ -68,5 +94,5 @@ def test_replay_routes_have_weather_and_converged_ones_respect_the_limits(
     assert len(routes) == 6
     for r in routes:
         assert r.nm_unknown == 0
-        if r.converged:
-            assert r.max_hs_m <= 5.0 and r.max_wind_kn <= 45.0
+        assert r.converged
+        assert r.max_hs_m <= 5.0 and r.max_wind_kn <= 45.0
