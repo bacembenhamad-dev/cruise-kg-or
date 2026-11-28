@@ -14,6 +14,7 @@ from cruise.data.seed_files import SeedError
 from cruise.data.zones import Zone
 from cruise.models.arc_cost import CostModel, arc_cost_eur, co2_t, fuel_t
 from cruise.models.dijkstra import NoRoute, moore_dijkstra
+from cruise.models.legs import LegSpec
 from cruise.weather.sampling import GraphWeather, arc_weather
 from cruise.weather.snapshot import SnapshotError
 
@@ -264,3 +265,41 @@ def route_leg(
         passes=p,
         converged=converged,
     )
+
+
+def route_itinerary(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    legs: list[LegSpec],
+    ets: dict[int, float],
+    *,
+    h_max_m: float,
+    w_max_kn: float,
+    max_passes: int = 3,
+) -> list[LegRoute]:
+    """M1 over the whole cruise: `route_leg` for each leg at its own departure hour and speed.
+
+    Raises:
+        ValueError: `ets` lacks a leg (checked before any routing), or `route_leg` rejects a leg.
+        NoRoute, SnapshotError: propagated from `route_leg`.
+    """
+    for leg in legs:
+        if leg.seq not in ets:
+            raise ValueError(f"no ETS factor for leg {leg.seq}")
+    return [
+        route_leg(
+            router,
+            gw,
+            cm,
+            leg.a,
+            leg.b,
+            t_dep_h=leg.t_dep_h,
+            v_kn=leg.v_kn,
+            ets_factor=ets[leg.seq],
+            h_max_m=h_max_m,
+            w_max_kn=w_max_kn,
+            max_passes=max_passes,
+        )
+        for leg in legs
+    ]

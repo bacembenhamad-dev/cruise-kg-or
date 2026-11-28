@@ -1,4 +1,4 @@
-"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7)."""
+"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7, Q8)."""
 
 import pandas as pd
 from neo4j import Driver
@@ -257,3 +257,25 @@ def provenance(driver: Driver, label: str, key: str, value) -> list[dict]:
         value=value,
     )
     return [dict(r) for r in rows]
+
+
+def routing_rules(driver: Driver, imo: int) -> pd.DataFrame:
+    """Q8 — zones M1 routing must treat as no-go or open-loop-ban for the ship.
+
+    Binding regulations the ship is SUBJECT_TO: kind 'access' gives a no_go zone, an
+    open_loop_banned_within_nm gives an open_loop_ban zone.
+
+    Returns:
+        DataFrame with zone_id, regulation_id, rule ordered by rule then zone_id.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (s:Ship {imo: $imo})-[:SUBJECT_TO]->(g:Regulation {binding: true})"
+        "-[:APPLIES_TO]->(z:RegulatoryZone) "
+        "WITH z, g, CASE WHEN g.kind = 'access' THEN 'no_go' "
+        "                WHEN g.open_loop_banned_within_nm IS NOT NULL THEN 'open_loop_ban' "
+        "           END AS rule "
+        "WHERE rule IS NOT NULL "
+        "RETURN z.id AS zone_id, g.id AS regulation_id, rule ORDER BY rule, zone_id",
+        imo=imo,
+    )
+    return pd.DataFrame([dict(r) for r in rows], columns=["zone_id", "regulation_id", "rule"])
