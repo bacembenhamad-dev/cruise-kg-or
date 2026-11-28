@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int check-clean seed weather map shell
+.PHONY: build up down lock lint format test test-int check-clean seed weather map route shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -41,6 +41,9 @@ weather:    ## fetch and freeze one weather scenario (network): make weather SCE
 
 map:        ## Hs map html: make map SCENARIO=mistral_2025_03 HOUR=6
 	$(DEV) uv run python -m cruise.viz.maps $(SCENARIO) $(HOUR)
+
+route:      ## M1 routes: make route SCENARIO=mistral_2025_03 ARGS="--map-hour 9"
+	$(RUN) dev uv run python -m cruise.models.m1 $(SCENARIO) $(ARGS)
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash

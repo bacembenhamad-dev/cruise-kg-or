@@ -4,25 +4,29 @@ from pathlib import Path
 
 import shapely
 from neo4j import ManagedTransaction
-from shapely.geometry import LineString
 
 from cruise.data.fleet import load_itinerary
-from cruise.data.geo import line_nm, to_local_nm
+from cruise.data.geo import to_local_nm
 from cruise.data.regulations import load_regulations
 from cruise.data.sea_graph import load_sea_graph, route_geometry
 from cruise.data.seed_files import load_parameters
-from cruise.data.zones import Zone, load_land, regulatory_zones, weather_zones
+from cruise.data.zones import (
+    ALL_SEA_ZONE,
+    NOGO_ZONE,
+    Zone,
+    load_land,
+    regulatory_zones,
+    weather_zones,
+    zone_crossings,
+)
 from cruise.weather.snapshot import WeatherSnapshot, load_scenarios
 from cruise.weather.summaries import zone_conditions
 
 BATCH = 5000
 SIMPLIFY_DEG = 0.01
 WKT_DECIMALS = 5
-ALL_SEA_ZONE = "MED"  # contains every node, so no IN_ZONE edge is stored for it
-MIN_CROSSING_NM = 0.05  # shorter overlaps are rounding noise, no CROSSES edge
 CRUISE_TAIL_H = 24  # the weather window runs to the last departure plus this (also the
 # window end of the last leg, whose arrival time is not published)
-NOGO_ZONE = "IT_MPA"  # published legs are routed around it (ships > 500 GT banned inside)
 REPLAY_SOURCES = ("OPEN_METEO_MARINE", "OPEN_METEO_ARCHIVE")
 SYNTHETIC_SOURCES = ("ASSUMPTION",)
 
@@ -83,27 +87,6 @@ def _exposure(
         for sid, snap in snaps.items()
         for r in zone_conditions(snap, crossed, window, params).itertuples(index=False)
     ]
-
-
-def zone_crossings(line: LineString, zones: dict[str, Zone]) -> list[dict]:
-    """nm of `line` inside each zone, for zones crossed over more than MIN_CROSSING_NM.
-
-    Weather zones are disjoint boxes that share edges: a stretch lying on a shared edge is
-    counted once, in the weather zone listed first, so a leg's weather-zone lengths never add
-    up to more than the leg. Regulatory zones overlap by design and are measured whole.
-    """
-    out = []
-    counted = None  # weather-zone stretches already attributed
-    for z in zones.values():
-        piece = line.intersection(z.geometry)
-        if z.kind == "WeatherZone":
-            if counted is not None:
-                piece = piece.difference(counted)
-            counted = piece if counted is None else counted.union(piece)
-        nm = line_nm(piece)
-        if nm > MIN_CROSSING_NM:
-            out.append({"z": z.id, "nm": round(nm, 1)})
-    return out
 
 
 def _leg_rows(

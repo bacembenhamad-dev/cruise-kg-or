@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
 from cruise.config import load_config
-from cruise.data.zones import Zone
+from cruise.data.zones import NOGO_ZONE, Zone
 from cruise.weather.snapshot import WeatherSnapshot, index_at, load_scenarios
 
 HS_RANGE_M = (0.0, 7.0)
@@ -50,10 +50,12 @@ def hs_map(
     hour_from_t0: float,
     legs: list[LineString],
     zones: dict[str, Zone] | None = None,
+    routes: list[LineString] | None = None,
 ) -> go.Figure:
-    """Wave-height map at `hour_from_t0`: Hs markers, the legs, optional zone outlines.
+    """Wave-height map at `hour_from_t0`: Hs markers, the legs, M1 routes, optional zones.
 
-    Trace order: "Hs (m)", then "Leg 1".."Leg n", then one trace per zone id. The subtitle
+    Trace order: "Hs (m)", then "Leg 1".."Leg n", then the dashed "M1 leg 1".."M1 leg k" of
+    `routes` (when given), then one trace per zone id. The subtitle
     says whether the fields are a dated replay or synthetic; replays carry the Open-Meteo
     credit as a note at the bottom.
 
@@ -85,6 +87,17 @@ def hs_map(
         fig.add_trace(
             go.Scattergeo(
                 lon=lon, lat=lat, mode="lines", name=f"Leg {n}", line={"width": 3, "color": "black"}
+            )
+        )
+    for n, line in enumerate(routes or [], start=1):
+        lon, lat = (np.asarray(c) for c in line.xy)
+        fig.add_trace(
+            go.Scattergeo(
+                lon=lon,
+                lat=lat,
+                mode="lines",
+                name=f"M1 leg {n}",
+                line={"width": 3, "color": "darkorange", "dash": "dash"},
             )
         )
     for zid, zone in (zones or {}).items():
@@ -141,24 +154,28 @@ def hs_map(
     return fig
 
 
+def published_legs(graph, calls, zones: dict[str, Zone]) -> list[LineString]:
+    """The published legs as (lon, lat) lines: shortest sea routes around the NOGO_ZONE lanes."""
+    from cruise.data.sea_graph import route_geometry
+
+    avoid = zones.get(NOGO_ZONE)
+    return [
+        route_geometry(graph, a.port_id, b.port_id, avoid=avoid)[1]
+        for a, b in zip(calls, calls[1:], strict=False)
+    ]
+
+
 def main(argv: list[str]) -> None:
     """CLI: `python -m cruise.viz.maps <scenario_id> <hour>` writes outputs/hs_<id>_h<hour>.html."""
     from cruise.data.fleet import load_itinerary
-    from cruise.data.sea_graph import load_sea_graph, route_geometry
+    from cruise.data.sea_graph import load_sea_graph
     from cruise.data.zones import load_land, regulatory_zones
-    from cruise.kg.seed_geo import NOGO_ZONE
 
     scenario_id, hour = argv[0], float(argv[1])
     snap = load_scenarios()[scenario_id]
-    graph = load_sea_graph()
     cfg = load_config()
-    calls = load_itinerary()
     zones = regulatory_zones(Path("seed"), load_land(), tuple(cfg["sea_graph"]["bbox"]))
-    avoid = zones.get(NOGO_ZONE)
-    legs = [
-        route_geometry(graph, a.port_id, b.port_id, avoid=avoid)[1]
-        for a, b in zip(calls, calls[1:])
-    ]
+    legs = published_legs(load_sea_graph(), load_itinerary(), zones)
     fig = hs_map(snap, hour, legs, zones)
     OUT_DIR.mkdir(exist_ok=True)
     out = OUT_DIR / f"hs_{scenario_id}_h{hour:g}.html"

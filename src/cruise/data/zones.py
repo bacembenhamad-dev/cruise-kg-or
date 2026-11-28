@@ -4,11 +4,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from shapely.geometry import Polygon, box, shape
+from shapely.geometry import LineString, Polygon, box, shape
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
-from cruise.data.geo import buffer_nm
+from cruise.data.geo import buffer_nm, line_nm
 from cruise.data.seed_files import (
     SEED_DIR,
     STATUSES,
@@ -19,6 +19,9 @@ from cruise.data.seed_files import (
 
 IT_MPA_BUFFER_NM = 2.0  # IT_DM_20120302: ships over 500 GT banned within 2 nm of an MPA
 FR_BAN_NM = 3.0  # FR_D213: open-loop discharge banned within 3 nm of land in French waters
+NOGO_ZONE = "IT_MPA"  # published legs are routed around it (ships > 500 GT banned inside)
+ALL_SEA_ZONE = "MED"  # contains every node, so no IN_ZONE edge is stored for it
+MIN_CROSSING_NM = 0.05  # shorter overlaps are rounding noise, no CROSSES edge
 
 BBox = tuple[float, float, float, float]
 
@@ -139,3 +142,24 @@ def weather_zones(seed_dir: Path, land: BaseGeometry) -> dict[str, Zone]:
         )
         for r in df.itertuples(index=False)
     }
+
+
+def zone_crossings(line: LineString, zones: dict[str, Zone]) -> list[dict]:
+    """nm of `line` inside each zone, for zones crossed over more than MIN_CROSSING_NM.
+
+    Weather zones are disjoint boxes that share edges: a stretch lying on a shared edge is
+    counted once, in the weather zone listed first, so a leg's weather-zone lengths never add
+    up to more than the leg. Regulatory zones overlap by design and are measured whole.
+    """
+    out = []
+    counted = None  # weather-zone stretches already attributed
+    for z in zones.values():
+        piece = line.intersection(z.geometry)
+        if z.kind == "WeatherZone":
+            if counted is not None:
+                piece = piece.difference(counted)
+            counted = piece if counted is None else counted.union(piece)
+        nm = line_nm(piece)
+        if nm > MIN_CROSSING_NM:
+            out.append({"z": z.id, "nm": round(nm, 1)})
+    return out

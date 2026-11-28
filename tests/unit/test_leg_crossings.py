@@ -2,8 +2,7 @@ import pytest
 from shapely.geometry import LineString, box
 
 from cruise.data.geo import line_nm
-from cruise.data.zones import Zone
-from cruise.kg.seed_geo import zone_crossings
+from cruise.data.zones import Zone, zone_crossings
 
 
 def _wz(zid, geom):

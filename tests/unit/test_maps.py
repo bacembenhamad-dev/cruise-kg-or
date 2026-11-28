@@ -61,3 +61,15 @@ def test_calm_map_is_labelled_synthetic_without_credit(scen, legs):
     fig = hs_map(scen["calm"], 6, legs)
     assert fig.layout.title.subtitle.text == "Scénario synthétique"
     assert not fig.layout.annotations
+
+
+@pytest.mark.unit
+def test_hs_map_draws_m1_routes_after_the_legs(scen, legs):
+    fig = hs_map(scen["calm"], 0, legs, routes=legs[:2])
+    assert [t.name for t in fig.data] == [
+        "Hs (m)",
+        *[f"Leg {k}" for k in range(1, 7)],
+        "M1 leg 1",
+        "M1 leg 2",
+    ]
+    assert fig.data[-1].line.dash == "dash"
