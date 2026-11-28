@@ -238,30 +238,38 @@ def load_sea_graph(
     return g
 
 
-def _lane_keep(graph: SeaGraph, avoid: Zone | None) -> np.ndarray:
-    """Mask of the edges a route may use apart from access links: every lane, minus those
-    intersecting `avoid` when it is given."""
+def edge_lines(graph: SeaGraph) -> np.ndarray:
+    """Shapely LineStrings, one per edge row of `graph`."""
+    e = graph.edges
+    return _segments(graph.lon, graph.lat, e[:, 0], e[:, 1])
+
+
+def lane_mask(graph: SeaGraph, avoid: Sequence[Zone] = ()) -> np.ndarray:
+    """Mask of the lanes that intersect none of the `avoid` zones; access links are False."""
     lane = graph.edge_kind == "lane"
     keep = lane.copy()
-    if avoid is not None:
+    if len(avoid) and lane.any():
         e = graph.edges[lane]
-        shapely.prepare(avoid.geometry)
-        keep[lane] = ~shapely.intersects(
-            avoid.geometry, _segments(graph.lon, graph.lat, e[:, 0], e[:, 1])
-        )
+        segs = _segments(graph.lon, graph.lat, e[:, 0], e[:, 1])
+        for zone in avoid:
+            keep[lane] &= ~shapely.intersects(zone.geometry, segs)
     return keep
+
+
+def route_edge_mask(graph: SeaGraph, lane_keep: np.ndarray, endpoints: Sequence[int]) -> np.ndarray:
+    """Edges a route between `endpoints` may use: the kept lanes plus the access links of the
+    endpoint ports only, so no route passes through another port."""
+    e = graph.edges
+    port_end = np.where(graph.kind[e[:, 0]] == "port", e[:, 0], e[:, 1])
+    return lane_keep | ((graph.edge_kind == "access") & np.isin(port_end, list(endpoints)))
 
 
 def _route_adjacency(
     graph: SeaGraph, lane_keep: np.ndarray, endpoints: Sequence[int]
 ) -> list[list[tuple[int, float]]]:
-    """Adjacency of a route between `endpoints`: kept lanes plus the access links of the two
-    endpoint ports only, so no route passes through another port."""
-    e = graph.edges
-    port_end = np.where(graph.kind[e[:, 0]] == "port", e[:, 0], e[:, 1])
-    keep = lane_keep | ((graph.edge_kind == "access") & np.isin(port_end, list(endpoints)))
+    keep = route_edge_mask(graph, lane_keep, endpoints)
     adj: list[list[tuple[int, float]]] = [[] for _ in graph.ids]
-    for (u, v), w in zip(e[keep].tolist(), graph.nm[keep].tolist(), strict=True):
+    for (u, v), w in zip(graph.edges[keep].tolist(), graph.nm[keep].tolist(), strict=True):
         adj[u].append((v, w))
         adj[v].append((u, w))
     return adj
@@ -283,7 +291,7 @@ def route_geometry(
         NoRoute: naming `a` and `b` when no such route exists.
     """
     ia, ib = graph.index[a], graph.index[b]
-    adj = _route_adjacency(graph, _lane_keep(graph, avoid), (ia, ib))
+    adj = _route_adjacency(graph, lane_mask(graph, (avoid,) if avoid is not None else ()), (ia, ib))
     try:
         nm, path = shortest_path(adj, ia, ib)
     except NoRoute as e:
@@ -304,7 +312,7 @@ def reachable_without(
     art. 1 c. 1: the maritime authority may set other limits for port entry and exit) but only
     at the two ends of a route, never as a transit through a third port.
     """
-    lane_keep = _lane_keep(graph, zone)
+    lane_keep = lane_mask(graph, (zone,))
     idx = [graph.index[p] for p in ports]
     cut: set[str] = set()
     for i in range(len(ports)):

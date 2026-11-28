@@ -1,5 +1,7 @@
 """Constants shared by unit and integration tests."""
 
+import pandas as pd
+
 from cruise.config import load_config
 
 BBOX = tuple(load_config()["sea_graph"]["bbox"])
@@ -12,3 +14,11 @@ LEGS = [
     ("NAP", "LIV"),
     ("LIV", "MRS"),
 ]
+
+KG_RULES = pd.DataFrame(
+    [
+        ("IT_MPA", "IT_MPA_2NM", "no_go"),
+        ("FR_3NM", "FR_OPENLOOP_3NM", "open_loop_ban"),
+    ],
+    columns=["zone_id", "regulation_id", "rule"],
+)
