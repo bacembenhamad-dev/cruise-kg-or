@@ -44,8 +44,8 @@ def test_calm_routes_are_the_shortest_sea_routes(router, calm_gw, cm, sea_graph,
         shortest = route_geometry(sea_graph, a, b, avoid=zones["IT_MPA"])[0]
         assert r.nm == pytest.approx(shortest, rel=1e-9)
         assert 0.92 <= r.nm / dm.nm[dm.ids.index(a), dm.ids.index(b)] <= 1.08
-        got = (r.passes, r.converged, r.max_hs_m, r.exposure_h, r.nm_unknown)
-        assert got == (1, True, 0.0, 0.0, 0.0)
+        got = (r.passes, r.converged, r.within_limits, r.max_hs_m, r.exposure_h, r.nm_unknown)
+        assert got == (1, True, True, 0.0, 0.0, 0.0)
 
 
 @pytest.mark.unit
@@ -88,6 +88,7 @@ def test_missing_weather_is_kept_and_reported(router, cm, scen, sea_graph, calm)
     r = route_leg(router, graph_weather(sea_graph, blank, 40.0), cm, "MRS", "BCN", **KW)
     assert r.nm == pytest.approx(calm.nm) and r.nm_unknown == pytest.approx(r.nm)
     assert np.isnan(r.max_hs_m) and np.isnan(r.max_wind_kn) and r.exposure_h == 0
+    assert not r.within_limits  # missing weather never reads as safe
 
 
 @pytest.mark.unit
@@ -97,14 +98,35 @@ def test_route_past_the_weather_window_raises(router, calm_gw, cm):  # calm ends
 
 
 @pytest.mark.unit
+def test_arcs_pruned_at_clipped_hours_raise_snapshot_error(router, cm, scen, sea_graph):
+    """Pass 1 reads the arcs near BCN at great-circle hours past 191, clipped to the storm."""
+    i = sea_graph.index["BCN"]
+    late = with_storm(scen["calm"], sea_graph.lat[i], sea_graph.lon[i], 40.0, hours=range(191, 192))
+    gw = graph_weather(sea_graph, late, 40.0)
+    with pytest.raises(SnapshotError, match=r"MRS -> BCN.*pass 1.*hour 19\d\.\d\d .*calm"):
+        route_leg(router, gw, cm, "MRS", "BCN", **{**KW, "t_dep_h": 183.0})
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "change",
-    [{"v_kn": 0.0}, {"v_kn": np.nan}, {"t_dep_h": np.nan}, {"max_passes": 0}, {"b": "MRS"}],
+    [
+        {"v_kn": 0.0},
+        {"v_kn": np.nan},
+        {"t_dep_h": np.nan},
+        {"max_passes": 0},
+        {"b": "MRS"},
+        {"h_max_m": np.nan},
+        {"h_max_m": 0.0},
+        {"w_max_kn": np.inf},
+        {"w_max_kn": -1.0},
+    ],
 )
 def test_bad_inputs_raise(router, calm_gw, cm, change):
     args = {"a": "MRS", "b": "BCN", **KW, **change}
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as exc:
         route_leg(router, calm_gw, cm, args.pop("a"), args.pop("b"), **args)
+    assert type(exc.value) is ValueError  # an input error, not NoRoute (a ValueError subclass)
 
 
 @pytest.mark.unit
@@ -130,6 +152,14 @@ def test_fixed_point_takes_a_second_pass_and_a_cut_short_one_is_flagged(cm):
     assert (two.passes, two.converged, one.passes, one.converged) == (2, True, 1, False)
     assert one.max_wind_kn == two.max_wind_kn == 8.0  # read at the realised hour, not at 4
     assert one.node_hours == pytest.approx(two.node_hours)
+
+
+@pytest.mark.unit
+def test_a_cut_short_route_over_the_limits_is_flagged(cm):
+    router, gw = _zigzag()
+    kw = {**KW, "v_kn": 10.0, "w_max_kn": 6.0}  # n2 -> n3: wind 4 at hour 4 (est.), 8 at hour 8
+    r = route_leg(router, gw, cm, "n0", "n3", **kw, max_passes=1)
+    assert (r.converged, r.within_limits, r.max_wind_kn) == (False, False, 8.0)
 
 
 @pytest.mark.unit

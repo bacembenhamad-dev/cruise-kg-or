@@ -16,9 +16,10 @@ from cruise.models.arc_cost import CostModel, arc_cost_eur, co2_t, fuel_t
 from cruise.models.dijkstra import NoRoute, moore_dijkstra
 from cruise.models.legs import LegSpec
 from cruise.weather.sampling import GraphWeather, arc_weather
-from cruise.weather.snapshot import SnapshotError
+from cruise.weather.snapshot import SnapshotError, WeatherSnapshot
 
 RULES = ("no_go", "open_loop_ban")
+_H = np.timedelta64(1, "h")
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,11 @@ class LegRoute:
     Every total is over the route arcs, with each arc's weather read at the realised hour of
     its tail. `max_hs_m` / `max_wind_kn` ignore missing values (NaN only when every route arc
     is unknown); `nm_unknown` sums the arcs whose Hs or wind is missing.
+
+    Pruning uses the estimated hours of the last pass, so a route with `converged=False` may
+    exceed `h_max_m` or `w_max_kn` at its realised hours. `within_limits` is
+    `max_hs_m <= h_max_m and max_wind_kn <= w_max_kn` at the realised hours; a NaN maximum
+    gives False, because missing weather never reads as safe.
     """
 
     a: str
@@ -103,6 +109,13 @@ class LegRoute:
     nm_unknown: float
     passes: int
     converged: bool
+    within_limits: bool
+
+
+def _window(snap: WeatherSnapshot) -> str:
+    """The snapshot's hours as 'hours a to b from T0'."""
+    first, last = ((snap.times[[0, -1]] - np.datetime64(snap.replay_t0, "h")) / _H).tolist()
+    return f"hours {first:g} to {last:g} from T0"
 
 
 def _adjacency(
@@ -187,7 +200,9 @@ def route_leg(
     w_max_kn: float,
     max_passes: int = 3,
 ) -> LegRoute:
-    """M1: cheapest route of the leg `a` -> `b` (fuel + EU ETS + comfort) in the weather `gw`.
+    """M1: route of the leg `a` -> `b` (fuel + EU ETS + comfort) in the weather `gw`, cheapest
+    under weights frozen at the estimated passage hours: a fixed point of static-weight passes,
+    not a time-dependent optimum (no global optimum guaranteed, spec §3).
 
     Each arc's weather is read at the hour the ship passes its tail. Arcs with Hs > `h_max_m`
     or wind > `w_max_kn` are pruned; arcs with missing weather are kept. Each pass is a
@@ -196,15 +211,19 @@ def route_leg(
     Pass 1 estimates the hours from the great circle out of `a`; each later pass from the nm
     along the previous pass's shortest-path tree. The fixed point is reached when the route
     arcs' (Hs, wind) at the estimated hours equal those at the realised hours (NaN-equal).
-    After `max_passes` without it, the last pass's route is returned with `converged=False`.
+    After `max_passes` without it, the last pass's route is returned with `converged=False`;
+    it may then break the limits at its realised hours, which `within_limits` reports.
 
-    Hours count from the snapshot's T0. Exploration arcs off the route may read clipped hours.
+    Hours count from the snapshot's T0. Exploration arcs off the route may read clipped hours,
+    except when they decide the outcome: see SnapshotError.
 
     Raises:
-        ValueError: `a == b`, a non-finite `t_dep_h`, a `v_kn` not finite and > 0, or
-            `max_passes < 1`.
-        NoRoute: no route survives the pruning in some pass.
-        SnapshotError: a route arc's realised hour is outside the weather window.
+        ValueError: `a == b`, a non-finite `t_dep_h`, a `v_kn` not finite and > 0, an
+            `h_max_m` or `w_max_kn` not finite and > 0, or `max_passes < 1`.
+        NoRoute: no route under the arcs pruned at the estimated hours of some pass. This is
+            not a proof of infeasibility: a later-arriving detour may exist.
+        SnapshotError: a route arc's realised hour is outside the weather window, or a pass
+            reaches no route while some pruned arc was read at a clipped hour.
     """
     if a == b:
         raise ValueError(f"a leg needs two different ports, got {a} -> {b}")
@@ -212,6 +231,10 @@ def route_leg(
         raise ValueError(f"t_dep_h must be finite, got {t_dep_h}")
     if not (np.isfinite(v_kn) and v_kn > 0):
         raise ValueError(f"v_kn must be finite and > 0, got {v_kn}")
+    if not (np.isfinite(h_max_m) and h_max_m > 0):
+        raise ValueError(f"h_max_m must be finite and > 0, got {h_max_m}")
+    if not (np.isfinite(w_max_kn) and w_max_kn > 0):
+        raise ValueError(f"w_max_kn must be finite and > 0, got {w_max_kn}")
     if max_passes < 1:
         raise ValueError(f"max_passes must be >= 1, got {max_passes}")
 
@@ -223,12 +246,19 @@ def route_leg(
     tau = t_dep_h + haversine_nm_vec(g.lat[ia], g.lon[ia], g.lat, g.lon) / v_kn
 
     for p in range(1, max_passes + 1):
-        hs, wind, _ = arc_weather(gw, tails, heads, tau[tails])
+        hs, wind, outside = arc_weather(gw, tails, heads, tau[tails])
         with np.errstate(invalid="ignore"):
             keep = ~(hs > h_max_m) & ~(wind > w_max_kn)
         w = arc_cost_eur(cm, arc_nm[keep], v_kn, hs[keep], ets_factor, compliant[keep])
         pi, pred = moore_dijkstra(_adjacency(len(g.ids), tails[keep], heads[keep], w), ia)
         if np.isinf(pi[ib]):
+            clipped = ~keep & outside
+            if clipped.any():
+                raise SnapshotError(
+                    f"leg {a} -> {b}: pass {p} finds no route while arcs read at hour "
+                    f"{tau[tails][clipped].min():.2f} from T0 are pruned, outside the weather "
+                    f"window of scenario {sid} ({_window(gw.snap)}); NoRoute cannot be decided"
+                )
             raise NoRoute(
                 f"no route {a} -> {b} in scenario {sid} with Hs <= {h_max_m} m "
                 f"and wind <= {w_max_kn} kn (pass {p})"
@@ -247,10 +277,11 @@ def route_leg(
     if outside.any():
         raise SnapshotError(
             f"route {a} -> {b} passes hour {real[rt][outside][0]:.2f} from T0, outside the "
-            f"weather window of scenario {sid}"
+            f"weather window of scenario {sid} ({_window(gw.snap)})"
         )
     nm = router.arc_nm[arcs]
     total_nm = float(nm.sum())
+    totals = _route_totals(cm, nm, router.compliant[arcs], hs, wind, v_kn, ets_factor)
     return LegRoute(
         a=a,
         b=b,
@@ -261,9 +292,10 @@ def route_leg(
         v_kn=v_kn,
         node_hours=real[path],
         eta_h=t_dep_h + total_nm / v_kn,
-        **_route_totals(cm, nm, router.compliant[arcs], hs, wind, v_kn, ets_factor),
+        **totals,
         passes=p,
         converged=converged,
+        within_limits=bool(totals["max_hs_m"] <= h_max_m and totals["max_wind_kn"] <= w_max_kn),
     )
 
 
