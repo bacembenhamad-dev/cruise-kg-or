@@ -1,10 +1,18 @@
 from math import cos, radians
 
+import numpy as np
 import pytest
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 
 from cruise.data.build_geo import clip_to_bbox, geometry_from_shapes
-from cruise.data.geo import buffer_nm, from_local_nm, haversine_nm, line_nm, to_local_nm
+from cruise.data.geo import (
+    buffer_nm,
+    from_local_nm,
+    haversine_nm,
+    haversine_nm_vec,
+    line_nm,
+    to_local_nm,
+)
 
 
 @pytest.mark.unit
@@ -55,3 +63,12 @@ def test_geometry_from_shapes_unions_and_repairs():
     merged = geometry_from_shapes([Shape(box(0, 0, 1, 1)), Shape(box(1, 0, 2, 1)), Shape(bowtie)])
     assert merged.is_valid
     assert merged.contains(Point(1.5, 0.5))
+
+
+@pytest.mark.unit
+def test_haversine_vec_matches_scalar():
+    rng = np.random.default_rng(4)
+    a, b = rng.uniform([35, -1], [45, 17], (20, 2)), rng.uniform([35, -1], [45, 17], (20, 2))
+    got = haversine_nm_vec(a[:, 0], a[:, 1], b[:, 0], b[:, 1])
+    assert got == pytest.approx([haversine_nm(*p, *q) for p, q in zip(a, b, strict=True)])
+    assert haversine_nm_vec(40.0, 5.0, np.array([40.0, 41.0]), 5.0).shape == (2,)

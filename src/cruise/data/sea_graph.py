@@ -14,7 +14,7 @@ from shapely.geometry.base import BaseGeometry
 
 from cruise.config import load_config
 from cruise.data.fleet import load_ports
-from cruise.data.geo import EARTH_RADIUS_NM, buffer_nm
+from cruise.data.geo import buffer_nm, haversine_nm_vec
 from cruise.data.seed_files import SEED_DIR, SeedError
 from cruise.data.zones import BBox, Zone, load_land
 from cruise.models.dijkstra import NoRoute, shortest_path
@@ -46,15 +46,6 @@ class SeaGraph:
             adj[a].append((b, w))
             adj[b].append((a, w))
         return adj
-
-
-def _haversine_nm_vec(lat1, lon1, lat2, lon2) -> np.ndarray:
-    p1, p2 = np.radians(lat1), np.radians(lat2)
-    h = (
-        np.sin((p2 - p1) / 2) ** 2
-        + np.cos(p1) * np.cos(p2) * np.sin(np.radians(lon2 - lon1) / 2) ** 2
-    )
-    return 2 * EARTH_RADIUS_NM * np.arcsin(np.sqrt(h))
 
 
 def _segments(lon: np.ndarray, lat: np.ndarray, a: np.ndarray, b: np.ndarray):
@@ -133,7 +124,7 @@ def build_sea_graph(
     shapely.prepare(land)
     ids, lon, lat, lanes = _grid_lanes(land, bbox, res_deg)
     n_grid = len(ids)
-    lane_nm = _haversine_nm_vec(
+    lane_nm = haversine_nm_vec(
         lat[lanes[:, 0]], lon[lanes[:, 0]], lat[lanes[:, 1]], lon[lanes[:, 1]]
     )
 
@@ -144,7 +135,7 @@ def build_sea_graph(
     margin = port_link_nm / 60 * 2 + res_deg
     for k, row in enumerate(ports.itertuples(index=False)):
         pid, plat, plon = str(row.id), float(row.lat), float(row.lon)
-        dist = _haversine_nm_vec(plat, plon, lat, lon)
+        dist = haversine_nm_vec(plat, plon, lat, lon)
         order = np.argsort(dist, kind="stable")
         order = order[dist[order] <= port_link_nm]
         local = land.intersection(box(plon - margin, plat - margin, plon + margin, plat + margin))

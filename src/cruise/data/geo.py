@@ -22,6 +22,16 @@ def haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * EARTH_RADIUS_NM * asin(sqrt(h))
 
 
+def haversine_nm_vec(lat1, lon1, lat2, lon2) -> np.ndarray:
+    """Great-circle distance in nm, degrees in, numpy broadcasting over the four arguments."""
+    p1, p2 = np.radians(lat1), np.radians(lat2)
+    h = (
+        np.sin((p2 - p1) / 2) ** 2
+        + np.cos(p1) * np.cos(p2) * np.sin(np.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_NM * np.arcsin(np.sqrt(h))
+
+
 def _forward(xy: np.ndarray) -> np.ndarray:
     lon, lat = np.radians(xy[:, 0]), np.radians(xy[:, 1])
     dl = lon - _LON0
