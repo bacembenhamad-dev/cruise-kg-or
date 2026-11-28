@@ -15,8 +15,10 @@ from cruise.data.zones import ALL_SEA_ZONE, Zone, zone_crossings
 from cruise.models.arc_cost import EGCS_MODES
 from cruise.models.dijkstra import NoRoute
 from cruise.models.legs import LegSpec
-from cruise.models.routing import LegRoute
+from cruise.models.routing import LegRoute, RoutingContext
+from cruise.weather.snapshot import WeatherSnapshot
 
+DESCRIPTION = "Routage météo M1 : routes de l'itinéraire sur un scénario météo gelé."
 OUT_DIR = Path("outputs")
 COLUMNS = [
     "Leg",
@@ -39,6 +41,7 @@ COLUMNS = [
     "Zones traversées",
     "Passes",
     "Convergé",
+    "Limites respectées",
 ]
 
 
@@ -52,7 +55,7 @@ def m1_table(
 
     `nm / Pub. 151` is the routed length over the published distance; `Arrivée publiée (h)` is
     NaN when the leg has no published arrival; `Zones traversées` lists the regulatory zones the
-    route crosses, the all-sea zone excepted.
+    route crosses, the all-sea zone excepted; `Limites respectées` is `LegRoute.within_limits`.
     """
     pos = {pid: k for k, pid in enumerate(dm.ids)}
     rows = []
@@ -81,9 +84,75 @@ def m1_table(
                 ", ".join(crossed),
                 r.passes,
                 r.converged,
+                r.within_limits,
             ]
         )
     return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def run_header(
+    snap: WeatherSnapshot, h_max_m: float, w_max_kn: float, egcs: str, ctx: RoutingContext
+) -> list[str]:
+    """French lines printed before the M1 table: the scenario and its kind (dated replay or
+    synthetic, as the map subtitle), the limits, the scrubber mode and the Q8 zones applied.
+
+    Ends with a warning when Q8 gave no no-go zone: an unseeded graph routes through them.
+    """
+    from cruise.viz.maps import scenario_subtitle
+
+    no_go = ", ".join(z.id for z in ctx.no_go) or "aucune"
+    ban = ", ".join(z.id for z in ctx.open_loop_ban) or "aucune"
+    lines = [
+        f"Scénario {snap.scenario_id} : {scenario_subtitle(snap)}",
+        f"Limites : Hs ≤ {h_max_m:g} m, vent ≤ {w_max_kn:g} kn ; mode du scrubber : {egcs}",
+        f"Zones appliquées (Q8) : interdites {no_go} ; boucle ouverte interdite {ban}",
+    ]
+    if not ctx.no_go:
+        lines.append(
+            "Attention : Q8 ne renvoie aucune zone interdite, les routes ne les évitent pas "
+            "(graphe non chargé ?) ; lancez make seed"
+        )
+    return lines
+
+
+def _value(x: float, spec: str, unit: str) -> str:
+    return "inconnu (météo manquante)" if np.isnan(x) else f"{x:{spec}} {unit}"
+
+
+def leg_warnings(
+    legs: list[LegSpec], routes: list[LegRoute], h_max_m: float, w_max_kn: float
+) -> list[str]:
+    """French lines for the legs that did not converge or are not within the limits.
+
+    A leg outside the limits is one whose realised-hour maxima exceed `h_max_m` or `w_max_kn`,
+    or are unknown (missing weather never reads as safe).
+    """
+    lines = []
+    for leg, r in zip(legs, routes, strict=True):
+        name = f"Trajet {leg.seq} ({r.a} → {r.b})"
+        if not r.converged:
+            lines.append(
+                f"{name} non convergé après {r.passes} passes : "
+                "limites vérifiées seulement aux heures estimées"
+            )
+        if not r.within_limits:
+            lines.append(
+                f"{name} : limites non respectées aux heures réalisées (Hs max "
+                f"{_value(r.max_hs_m, '.2f', 'm')}, limite {h_max_m:g} m ; vent max "
+                f"{_value(r.max_wind_kn, '.1f', 'kn')}, limite {w_max_kn:g} kn)"
+            )
+    return lines
+
+
+def output_stem(scenario: str, h_max: float | None, egcs: str, egcs_default: str) -> str:
+    """`m1_<scenario>`, plus `_hmax<M>` when `--h-max` is given and `_<egcs>` when the scrubber
+    mode is not the config default, so variants of one scenario do not overwrite each other."""
+    stem = f"m1_{scenario}"
+    if h_max is not None:
+        stem += f"_hmax{h_max:g}"
+    if egcs != egcs_default:
+        stem += f"_{egcs}"
+    return stem
 
 
 def _printable(df: pd.DataFrame) -> pd.DataFrame:
@@ -95,7 +164,7 @@ def _printable(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _parser(scenarios: list[str], h_safe_m: float, egcs_default: str) -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m cruise.models.m1", description=__doc__)
+    p = argparse.ArgumentParser(prog="python -m cruise.models.m1", description=DESCRIPTION)
     p.add_argument("scenario", choices=scenarios, help="scénario météo gelé")
     p.add_argument(
         "--h-max", type=float, default=None, help=f"Hs max d'un arc en m (défaut {h_safe_m:g})"
@@ -106,10 +175,12 @@ def _parser(scenarios: list[str], h_safe_m: float, egcs_default: str) -> argpars
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Route every leg on a scenario, print the table and write outputs/m1_<scenario>[...].csv.
+    """Route every leg on a scenario, print the run header, the table and the leg warnings, and
+    write outputs/<stem>.csv with the stem of `output_stem`.
 
-    With `--map-hour`, also writes the Hs map with the published legs and the M1 routes. Exits
-    with status 1 when a leg has no route under the limits.
+    With `--map-hour`, also writes outputs/<stem>_h<H>.html, the Hs map with the published legs
+    and the M1 routes. Exits with status 1 when M1 finds no route for a leg (not a proof that
+    none exists).
     """
     from cruise.config import load_config
     from cruise.data.distances import load_distance_matrix
@@ -129,9 +200,8 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config()
     params = load_parameters()
     snaps = load_scenarios()
-    args = _parser(sorted(snaps), params["h_safe_m"].value, cfg["routing"]["egcs_mode"]).parse_args(
-        argv
-    )
+    egcs_default = cfg["routing"]["egcs_mode"]
+    args = _parser(sorted(snaps), params["h_safe_m"].value, egcs_default).parse_args(argv)
     h_max = params["h_safe_m"].value if args.h_max is None else args.h_max
     w_max = params["w_safe_kn"].value
 
@@ -147,8 +217,10 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         driver.close()
     ets = dict(zip(ets_df["seq"].astype(int), ets_df["ets_factor"].astype(float), strict=True))
-    router = LegRouter(graph, routing_context(rules, zones))
+    ctx = routing_context(rules, zones)
+    router = LegRouter(graph, ctx)
     gw = graph_weather(graph, snaps[args.scenario], cfg["routing"]["weather_max_nm"])
+    print("\n".join(run_header(snaps[args.scenario], h_max, w_max, args.egcs, ctx)))
     try:
         routes = route_itinerary(
             router,
@@ -161,19 +233,15 @@ def main(argv: list[str] | None = None) -> None:
             max_passes=cfg["routing"]["max_passes"],
         )
     except NoRoute as exc:
-        print(f"Aucune route : {exc}")
+        print(f"Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : {exc}")
         sys.exit(1)
 
     df = m1_table(legs, routes, dm, zones)
     print(_printable(df).to_string(index=False))
-    for r, row in zip(routes, df.itertuples(index=False), strict=True):
-        if not r.converged:
-            print(
-                f"Trajet {row.Leg} ({r.a} → {r.b}) non convergé après {r.passes} passes : "
-                "limites vérifiées seulement aux heures estimées"
-            )
+    for line in leg_warnings(legs, routes, h_max, w_max):
+        print(line)
     OUT_DIR.mkdir(exist_ok=True)
-    stem = f"m1_{args.scenario}" + ("" if args.h_max is None else f"_hmax{args.h_max:g}")
+    stem = output_stem(args.scenario, args.h_max, args.egcs, egcs_default)
     csv = OUT_DIR / f"{stem}.csv"
     df.to_csv(csv, index=False)
     print(csv)

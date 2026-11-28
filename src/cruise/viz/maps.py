@@ -9,6 +9,8 @@ import plotly.graph_objects as go
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
 from cruise.config import load_config
+from cruise.data.fleet import PortCall
+from cruise.data.sea_graph import SeaGraph, route_geometry
 from cruise.data.zones import NOGO_ZONE, Zone
 from cruise.weather.snapshot import WeatherSnapshot, index_at, load_scenarios
 
@@ -18,8 +20,10 @@ CREDIT = "Weather data by Open-Meteo.com (CC BY 4.0)"
 MODEL_NAMES = {"meteofrance_wave": "Météo-France MFWAM", "ecmwf_ifs": "ECMWF IFS"}
 
 
-def _subtitle(snap: WeatherSnapshot) -> str:
-    """What the fields are: a replay of past fields (dated) or a synthetic scenario."""
+def scenario_subtitle(snap: WeatherSnapshot) -> str:
+    """What the fields are: a replay of past fields (dated) or a synthetic scenario.
+
+    The map subtitle and the M1 CLI header both use it."""
     if snap.kind != "replay":
         return "Scénario synthétique"
     day = datetime.fromisoformat(snap.manifest["window_start"]).strftime("%d/%m/%Y")
@@ -133,7 +137,7 @@ def hs_map(
             "text": (
                 f"Hauteur significative des vagues — {snap.scenario_id} — T0 + {hour_from_t0:g} h"
             ),
-            "subtitle": {"text": _subtitle(snap)},
+            "subtitle": {"text": scenario_subtitle(snap)},
         },
         margin={"l": 10, "r": 10, "t": 70, "b": 30},
     )
@@ -154,10 +158,10 @@ def hs_map(
     return fig
 
 
-def published_legs(graph, calls, zones: dict[str, Zone]) -> list[LineString]:
+def published_legs(
+    graph: SeaGraph, calls: list[PortCall], zones: dict[str, Zone]
+) -> list[LineString]:
     """The published legs as (lon, lat) lines: shortest sea routes around the NOGO_ZONE lanes."""
-    from cruise.data.sea_graph import route_geometry
-
     avoid = zones.get(NOGO_ZONE)
     return [
         route_geometry(graph, a.port_id, b.port_id, avoid=avoid)[1]

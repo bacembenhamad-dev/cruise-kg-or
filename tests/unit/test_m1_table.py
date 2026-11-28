@@ -1,12 +1,14 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from cruise.data.distances import load_distance_matrix
 from cruise.data.fleet import load_itinerary
 from cruise.models.legs import itinerary_legs
-from cruise.models.m1 import COLUMNS, m1_table
-from cruise.models.routing import route_itinerary
-from tests.constants import ETS_2026
+from cruise.models.m1 import COLUMNS, leg_warnings, m1_table, output_stem, run_header
+from cruise.models.routing import RoutingContext, route_itinerary, routing_context
+from tests.constants import ETS_2026, KG_RULES
 
 
 @pytest.fixture(scope="module")
@@ -14,13 +16,14 @@ def table(router, calm_gw, cm, zones):
     dm = load_distance_matrix()
     legs = itinerary_legs(load_itinerary(), dm)
     routes = route_itinerary(router, calm_gw, cm, legs, ETS_2026, h_max_m=5.0, w_max_kn=45.0)
-    return m1_table(legs, routes, dm, zones), routes
+    return m1_table(legs, routes, dm, zones), routes, legs
 
 
 @pytest.mark.unit
 def test_m1_table_rows_and_columns(table):
-    df, _ = table
+    df, *_ = table
     assert list(df.columns) == COLUMNS and len(df) == 6
+    assert COLUMNS.index("Limites respectées") == COLUMNS.index("Convergé") + 1
     assert df.loc[0, "nm / Pub. 151"] == pytest.approx(df.loc[0, "nm"] / 189, rel=1e-3)
     crossed = df.loc[0, "Zones traversées"].split(", ")
     assert "FR_3NM" in crossed and "MED" not in crossed
@@ -29,8 +32,44 @@ def test_m1_table_rows_and_columns(table):
 
 @pytest.mark.unit
 def test_m1_table_keeps_full_precision_and_nan_for_missing_arrival(table):
-    df, routes = table
+    df, routes, _ = table
     assert df.loc[0, "nm"] == routes[0].nm
     assert np.isnan(df.loc[5, "Arrivée publiée (h)"])
     assert df.loc[0, "Arrivée publiée (h)"] == pytest.approx(13.0)
-    assert df["Convergé"].all()
+    assert df["Convergé"].all() and df["Limites respectées"].all()
+
+
+@pytest.mark.unit
+def test_leg_warnings_name_unconverged_and_out_of_limit_legs(table):
+    _, routes, legs = table
+    assert leg_warnings(legs, routes, 5.0, 45.0) == []
+    bad = replace(routes[0], passes=3, converged=False, within_limits=False, max_hs_m=np.nan)
+    lines = leg_warnings(legs[:1], [bad], 5.0, 45.0)
+    assert len(lines) == 2 and all(s.startswith("Trajet 1 (MRS → BCN)") for s in lines)
+    assert "non convergé après 3 passes" in lines[0]
+    assert "limites non respectées" in lines[1] and "inconnu" in lines[1]
+
+
+@pytest.mark.unit
+def test_run_header_labels_a_replay_its_limits_scrubber_and_q8_zones(scen, zones):
+    ctx = routing_context(KG_RULES, zones)
+    text = "\n".join(run_header(scen["mistral_2025_03"], 5.0, 45.0, "hybrid", ctx))
+    assert "mistral_2025_03" in text and "Rejeu des champs du 29/03/2025" in text
+    assert "Hs ≤ 5 m" in text and "vent ≤ 45 kn" in text and "hybrid" in text
+    assert "IT_MPA" in text and "FR_3NM" in text and "make seed" not in text
+
+
+@pytest.mark.unit
+def test_run_header_labels_synthetic_and_warns_without_no_go_zone(scen):
+    lines = run_header(scen["calm"], 4.2, 45.0, "open_loop", RoutingContext())
+    text = "\n".join(lines)
+    assert "Scénario synthétique" in text and "Hs ≤ 4.2 m" in text and "open_loop" in text
+    assert "make seed" in lines[-1]
+
+
+@pytest.mark.unit
+def test_output_stem_carries_non_default_cap_and_scrubber():
+    assert output_stem("calm", None, "hybrid", "hybrid") == "m1_calm"
+    assert output_stem("calm", 4.2, "hybrid", "hybrid") == "m1_calm_hmax4.2"
+    assert output_stem("calm", None, "open_loop", "hybrid") == "m1_calm_open_loop"
+    assert output_stem("calm", 3.5, "open_loop", "hybrid") == "m1_calm_hmax3.5_open_loop"

@@ -3,6 +3,7 @@
 from math import asin, cos, radians, sin, sqrt
 
 import numpy as np
+from numpy.typing import ArrayLike
 from shapely import transform
 from shapely.geometry.base import BaseGeometry
 
@@ -22,7 +23,9 @@ def haversine_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * EARTH_RADIUS_NM * asin(sqrt(h))
 
 
-def haversine_nm_vec(lat1, lon1, lat2, lon2) -> np.ndarray:
+def haversine_nm_vec(
+    lat1: ArrayLike, lon1: ArrayLike, lat2: ArrayLike, lon2: ArrayLike
+) -> np.ndarray:
     """Great-circle distance in nm, degrees in, numpy broadcasting over the four arguments."""
     p1, p2 = np.radians(lat1), np.radians(lat2)
     h = (
