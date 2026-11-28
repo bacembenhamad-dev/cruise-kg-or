@@ -13,3 +13,6 @@ eua_eur,90,EUR/tCO2,ICE_EUA_202611,2026-11-13,verified,sweep 0-150
 h_safe_m,5,m,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
 h_comf_m,2.5,m,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
 w_safe_kn,45,kn,ASSUMPTION,2026-11-27,assumed,sweep (company policy)
+kappa_wave_per_m2,0.02,1/m^2,ASSUMPTION,2026-11-28,assumed,"sweep {0; 0.04}; rho(5 m) = 1.5, no ship data"
+lambda_comf_eur_per_h,0,EUR/h,ASSUMPTION,2026-11-28,assumed,"sweep 0-20000; 0 = comfort by the epsilon-constraint (spec §6)"
+usd_per_eur,1.1188,USD/EUR,ECB_EURFXREF_20261026,2026-10-26,verified,

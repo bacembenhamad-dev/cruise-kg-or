@@ -46,3 +46,8 @@ weather:
     jul_2025: {kind: replay, start: "2025-07-20", end: "2025-07-27", replay_t0: "2025-07-20T17:00"}
     mistral_2025_03: {kind: replay, start: "2025-03-29", end: "2025-04-05", replay_t0: "2025-03-29T12:00"}
     calm: {kind: synthetic, replay_t0: "2026-07-20T17:00", hours: 192}
+
+routing:
+  egcs_mode: hybrid    # scrubber type not public (spec §14); closed-loop cost not modelled (assumed)
+  max_passes: 3        # fixed-point passes per leg (spec §3)
+  weather_max_nm: 40   # a node takes the nearest weather point within this (measured max 31.5 nm)

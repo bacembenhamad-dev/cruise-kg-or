@@ -47,3 +47,11 @@ def test_source_ids_are_unique():
 @pytest.mark.unit
 def test_cf_hfo_value():
     assert load_parameters()["cf_hfo"].value == pytest.approx(3.114)
+
+
+@pytest.mark.unit
+def test_usd_per_eur_is_the_ecb_rate():
+    p = load_parameters()["usd_per_eur"]
+    assert p.value == pytest.approx(1.1188)
+    assert p.status == "verified"
+    assert p.source_id == "ECB_EURFXREF_20261026"
