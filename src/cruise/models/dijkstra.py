@@ -15,7 +15,9 @@ def moore_dijkstra(
     """Moore-Dijkstra shortest paths from `source`.
 
     Course precondition (Ch7): every arc weight is non-negative; a settled node's π is then
-    final. A negative weight breaks that invariant, so it raises ValueError.
+    final. A negative weight breaks that invariant, so it raises ValueError, but only on arcs
+    the search actually scans (arcs out of nodes never settled, e.g. after an early stop on
+    `target`, are not checked).
 
     Loop: pick the unsettled node x with the smallest π(x), mark it settled, and relax each
     arc (x, y, w): if π(x) + w < π(y), set π(y) = π(x) + w and pred(y) = x. The minimum is
@@ -33,9 +35,9 @@ def moore_dijkstra(
         before v on a shortest path (-1 for the source and unreached nodes).
     """
     n = len(adj)
-    pi = np.full(n, np.inf)
-    pred = np.full(n, -1, dtype=np.int64)
-    settled = np.zeros(n, dtype=bool)
+    pi = [float("inf")] * n
+    pred = [-1] * n
+    settled = [False] * n
     pi[source] = 0.0
     heap: list[tuple[float, int]] = [(0.0, source)]
     while heap:
@@ -56,7 +58,7 @@ def moore_dijkstra(
                 pi[y] = d + w
                 pred[y] = x
                 heapq.heappush(heap, (pi[y], y))
-    return pi, pred
+    return np.array(pi), np.array(pred, dtype=np.int64)
 
 
 def shortest_path(
