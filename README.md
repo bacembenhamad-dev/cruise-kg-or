@@ -40,7 +40,7 @@ docs/            → design spec and implementation plans
 | `make lint` / `make format` | ruff check + format check / autofix |
 | `make test` / `make test-int` | Unit / integration tests |
 | `make seed` | Load the seed data into Neo4j |
-| `make route SCENARIO=<id> ARGS="--map-hour 9"` | Routage météo (M1): routes of the itinerary on a frozen scenario, table + `outputs/m1_<id>.csv`; `--h-max M` caps Hs (ε₃), `--egcs` (hybrid or open_loop), `--map-hour H` writes the Hs map with the M1 routes (rejeu des champs 2025, pas la météo de la croisière) |
+| `make route SCENARIO=<id> ARGS="--map-hour 9"` | Routage météo (M1), after `make up` and `make seed` (Q2 ETS factors and Q8 zones come from Neo4j): routes of the itinerary on a frozen scenario, run header + table + `outputs/m1_<id>[_hmax<M>][_<egcs>].csv`; `--h-max M` caps Hs (ε₃), `--egcs` (hybrid or open_loop), `--map-hour H` writes the Hs map with the M1 routes (rejeu des champs 2025, pas la météo de la croisière). M1 is a fixed point of static-weight Dijkstra passes, not a time-dependent optimum (*pas d'optimum global garanti*, spec §3); a NoRoute is not a proof of infeasibility |
 | `make shell` | Bash inside the dev container |
 
 ## Data and attribution
