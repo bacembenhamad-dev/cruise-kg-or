@@ -1,14 +1,21 @@
-"""Directed leg router: arcs of the sea graph, KG-driven no-go and open-loop-ban zones."""
+"""Directed leg router: arcs of the sea graph, KG-driven no-go and open-loop-ban zones, and
+M1 weather routing of one leg (Moore-Dijkstra passes to a passage-time fixed point)."""
 
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 import shapely
+from shapely.geometry import LineString
 
+from cruise.data.geo import haversine_nm_vec
 from cruise.data.sea_graph import SeaGraph, edge_lines, lane_mask, route_edge_mask
 from cruise.data.seed_files import SeedError
 from cruise.data.zones import Zone
+from cruise.models.arc_cost import CostModel, arc_cost_eur, co2_t, fuel_t
+from cruise.models.dijkstra import NoRoute, moore_dijkstra
+from cruise.weather.sampling import GraphWeather, arc_weather
+from cruise.weather.snapshot import SnapshotError
 
 RULES = ("no_go", "open_loop_ban")
 
@@ -66,3 +73,194 @@ class LegRouter:
         the access links of `a` and `b` only."""
         ends = (self.graph.index[a], self.graph.index[b])
         return route_edge_mask(self.graph, self.lane_keep, ends)[self.arc_edge]
+
+
+@dataclass(frozen=True, eq=False)
+class LegRoute:
+    """One routed leg: its node path, the realised passage hour at each node and its totals.
+
+    Every total is over the route arcs, with each arc's weather read at the realised hour of
+    its tail. `max_hs_m` / `max_wind_kn` ignore missing values (NaN only when every route arc
+    is unknown); `nm_unknown` sums the arcs whose Hs or wind is missing.
+    """
+
+    a: str
+    b: str
+    path: tuple[int, ...]
+    line: LineString  # (lon, lat)
+    nm: float
+    t_dep_h: float
+    v_kn: float
+    node_hours: np.ndarray
+    eta_h: float
+    fuel_t: float
+    co2_t: float
+    cost_eur: float
+    max_hs_m: float
+    max_wind_kn: float
+    exposure_h: float
+    nm_unknown: float
+    passes: int
+    converged: bool
+
+
+def _adjacency(
+    n: int, tails: np.ndarray, heads: np.ndarray, w: np.ndarray
+) -> list[list[tuple[int, float]]]:
+    adj: list[list[tuple[int, float]]] = [[] for _ in range(n)]
+    for t, h, c in zip(tails.tolist(), heads.tolist(), w.tolist(), strict=True):
+        adj[t].append((h, c))
+    return adj
+
+
+def _tree_nm(router: LegRouter, pred: np.ndarray, source: int) -> np.ndarray:
+    """nm from `source` along the shortest-path tree `pred` (inf where unreached).
+
+    Walks the tree down from the root, so it needs no ordering of the nodes by π."""
+    children: list[list[int]] = [[] for _ in range(len(pred))]
+    for x, p in enumerate(pred.tolist()):
+        if p >= 0:
+            children[p].append(x)
+    s = [float("inf")] * len(pred)
+    s[source] = 0.0
+    stack = [source]
+    while stack:
+        u = stack.pop()
+        for x in children[u]:
+            s[x] = s[u] + float(router.arc_nm[router.arc_id[(u, x)]])
+            stack.append(x)
+    return np.array(s)
+
+
+def _pred_path(pred: np.ndarray, source: int, target: int) -> list[int]:
+    path = [target]
+    while path[-1] != source:
+        path.append(int(pred[path[-1]]))
+    return path[::-1]
+
+
+def _same_weather(
+    gw: GraphWeather, tails: np.ndarray, heads: np.ndarray, est: np.ndarray, real: np.ndarray
+) -> bool:
+    """True when (Hs, wind) of every arc is the same at the estimated and realised hours."""
+    at_est = arc_weather(gw, tails, heads, est)[:2]
+    at_real = arc_weather(gw, tails, heads, real)[:2]
+    return all(np.array_equal(x, y, equal_nan=True) for x, y in zip(at_est, at_real, strict=True))
+
+
+def _route_totals(
+    cm: CostModel,
+    nm: np.ndarray,
+    compliant: np.ndarray,
+    hs: np.ndarray,
+    wind: np.ndarray,
+    v_kn: float,
+    ets_factor: float,
+) -> dict[str, float]:
+    fuel = fuel_t(cm, nm, v_kn, hs)
+    with np.errstate(invalid="ignore"):
+        rough = hs > cm.h_comf_m
+    unknown = np.isnan(hs) | np.isnan(wind)
+    return {
+        "fuel_t": float(fuel.sum()),
+        "co2_t": float(co2_t(cm, fuel, compliant).sum()),
+        "cost_eur": float(arc_cost_eur(cm, nm, v_kn, hs, ets_factor, compliant).sum()),
+        "max_hs_m": float(np.fmax.reduce(hs)),
+        "max_wind_kn": float(np.fmax.reduce(wind)),
+        "exposure_h": float((nm[rough] / v_kn).sum()),
+        "nm_unknown": float(nm[unknown].sum()),
+    }
+
+
+def route_leg(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    a: str,
+    b: str,
+    *,
+    t_dep_h: float,
+    v_kn: float,
+    ets_factor: float,
+    h_max_m: float,
+    w_max_kn: float,
+    max_passes: int = 3,
+) -> LegRoute:
+    """M1: cheapest route of the leg `a` -> `b` (fuel + EU ETS + comfort) in the weather `gw`.
+
+    Each arc's weather is read at the hour the ship passes its tail. Arcs with Hs > `h_max_m`
+    or wind > `w_max_kn` are pruned; arcs with missing weather are kept. Each pass is a
+    static-weight Moore-Dijkstra (course Ch7) over the kept arcs of `router.arc_mask(a, b)`,
+    weighted at the passage hours estimated before the pass, so the Ch7 proof holds per pass.
+    Pass 1 estimates the hours from the great circle out of `a`; each later pass from the nm
+    along the previous pass's shortest-path tree. The fixed point is reached when the route
+    arcs' (Hs, wind) at the estimated hours equal those at the realised hours (NaN-equal).
+    After `max_passes` without it, the last pass's route is returned with `converged=False`.
+
+    Hours count from the snapshot's T0. Exploration arcs off the route may read clipped hours.
+
+    Raises:
+        ValueError: `a == b`, a non-finite `t_dep_h`, a `v_kn` not finite and > 0, or
+            `max_passes < 1`.
+        NoRoute: no route survives the pruning in some pass.
+        SnapshotError: a route arc's realised hour is outside the weather window.
+    """
+    if a == b:
+        raise ValueError(f"a leg needs two different ports, got {a} -> {b}")
+    if not np.isfinite(t_dep_h):
+        raise ValueError(f"t_dep_h must be finite, got {t_dep_h}")
+    if not (np.isfinite(v_kn) and v_kn > 0):
+        raise ValueError(f"v_kn must be finite and > 0, got {v_kn}")
+    if max_passes < 1:
+        raise ValueError(f"max_passes must be >= 1, got {max_passes}")
+
+    g, sid = router.graph, gw.snap.scenario_id
+    ia, ib = g.index[a], g.index[b]
+    use = np.flatnonzero(router.arc_mask(a, b))
+    tails, heads = router.tails[use], router.heads[use]
+    arc_nm, compliant = router.arc_nm[use], router.compliant[use]
+    tau = t_dep_h + haversine_nm_vec(g.lat[ia], g.lon[ia], g.lat, g.lon) / v_kn
+
+    for p in range(1, max_passes + 1):
+        hs, wind, _ = arc_weather(gw, tails, heads, tau[tails])
+        with np.errstate(invalid="ignore"):
+            keep = ~(hs > h_max_m) & ~(wind > w_max_kn)
+        w = arc_cost_eur(cm, arc_nm[keep], v_kn, hs[keep], ets_factor, compliant[keep])
+        pi, pred = moore_dijkstra(_adjacency(len(g.ids), tails[keep], heads[keep], w), ia)
+        if np.isinf(pi[ib]):
+            raise NoRoute(
+                f"no route {a} -> {b} in scenario {sid} with Hs <= {h_max_m} m "
+                f"and wind <= {w_max_kn} kn (pass {p})"
+            )
+        s = _tree_nm(router, pred, ia)
+        path = _pred_path(pred, ia, ib)
+        arcs = np.array([router.arc_id[uv] for uv in zip(path[:-1], path[1:], strict=True)])
+        rt, rh = router.tails[arcs], router.heads[arcs]
+        real = t_dep_h + s / v_kn
+        converged = _same_weather(gw, rt, rh, tau[rt], real[rt])
+        if converged:
+            break
+        tau = np.where(np.isfinite(s), real, tau)
+
+    hs, wind, outside = arc_weather(gw, rt, rh, real[rt])
+    if outside.any():
+        raise SnapshotError(
+            f"route {a} -> {b} passes hour {real[rt][outside][0]:.2f} from T0, outside the "
+            f"weather window of scenario {sid}"
+        )
+    nm = router.arc_nm[arcs]
+    total_nm = float(nm.sum())
+    return LegRoute(
+        a=a,
+        b=b,
+        path=tuple(path),
+        line=LineString(np.column_stack([g.lon[path], g.lat[path]])),
+        nm=total_nm,
+        t_dep_h=t_dep_h,
+        v_kn=v_kn,
+        node_hours=real[path],
+        eta_h=t_dep_h + total_nm / v_kn,
+        **_route_totals(cm, nm, router.compliant[arcs], hs, wind, v_kn, ets_factor),
+        passes=p,
+        converged=converged,
+    )

@@ -71,6 +71,31 @@ def params():
 
 
 @pytest.fixture(scope="session")
+def router(sea_graph, zones):
+    """Leg router over the real sea graph with the KG routing rules of tests/constants.py."""
+    from cruise.models.routing import LegRouter, routing_context
+    from tests.constants import KG_RULES
+
+    return LegRouter(sea_graph, routing_context(KG_RULES, zones))
+
+
+@pytest.fixture(scope="session")
+def cm(params):
+    """Cost model of the default (hybrid) scrubber mode."""
+    from cruise.models.arc_cost import cost_model
+
+    return cost_model(params)
+
+
+@pytest.fixture(scope="session")
+def calm_gw(sea_graph, scen):
+    """Calm-scenario weather on the sea graph (nearest lattice point within 40 nm)."""
+    from cruise.weather.sampling import graph_weather
+
+    return graph_weather(sea_graph, scen["calm"], 40.0)
+
+
+@pytest.fixture(scope="session")
 def legs(sea_graph, zones):
     """The six published legs as (lon, lat) LineStrings, routed around IT_MPA as in the seed."""
     from cruise.data.sea_graph import route_geometry
