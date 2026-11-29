@@ -198,9 +198,8 @@ def m2_header(
     lines.append(
         f"Point fixe M1 ↔ M2 : {plan.passes} passe(s), {state} (écart max {plan.max_shift_h:.2f} h)"
     )
-    gap = abs(plan.schedule.objective_eur - plan.optimised.total_eur) / abs(
-        plan.optimised.total_eur
-    )
+    exact = plan.optimised.total_eur
+    gap = (exact - plan.schedule.objective_eur) / exact  # tangents under-estimate: >= 0
     lines.append(f"Écart PL / coût exact : {gap:.2%}")
     return lines
 

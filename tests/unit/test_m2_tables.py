@@ -92,3 +92,27 @@ def test_m2_header_and_warnings(calm_plan, scen, router, params):
     assert any(ln.startswith("Écart PL / coût exact : ") for ln in lines)
     bad = dataclasses.replace(calm_plan, converged=False)
     assert m2_warnings(bad, 5.0, 45.0)[0].startswith("Point fixe M1 ↔ M2 non convergé")
+
+
+@pytest.mark.unit
+def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, scen, router, params):
+    from cruise.config import load_config
+    from cruise.data.fleet import load_ship
+    from cruise.models.schedule import m2_settings
+
+    settings = m2_settings(params, load_config(), load_ship())
+
+    def gap_line(plan):
+        lines = m2_header(plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+        return next(ln for ln in lines if ln.startswith("Écart PL / coût exact : "))
+
+    exact = calm_plan.optimised.total_eur
+    gap = (exact - calm_plan.schedule.objective_eur) / exact
+    assert gap >= -1e-9
+    assert gap_line(calm_plan) == f"Écart PL / coût exact : {gap:.2%}"
+    # an LP above the exact cost must show a negative gap, never be hidden by abs()
+    high = dataclasses.replace(
+        calm_plan,
+        schedule=dataclasses.replace(calm_plan.schedule, objective_eur=exact * 1.05),
+    )
+    assert gap_line(high) == "Écart PL / coût exact : -5.00%"
