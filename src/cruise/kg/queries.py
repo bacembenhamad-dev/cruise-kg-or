@@ -1,4 +1,4 @@
-"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7, Q8)."""
+"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7, Q8, Q9)."""
 
 import pandas as pd
 from neo4j import Driver
@@ -279,3 +279,40 @@ def routing_rules(driver: Driver, imo: int) -> pd.DataFrame:
         imo=imo,
     )
     return pd.DataFrame([dict(r) for r in rows], columns=["zone_id", "regulation_id", "rule"])
+
+
+def berth_rules(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
+    """Q9 — per-stay berth rules: EU ETS share of at-berth emissions and open-loop ban.
+
+    One row per call where leg `seq` arrives and leg `seq + 1` departs. `ets_factor` is the berth
+    coverage by the port's EU status times the phase-in of `year` (as Q2), 0 when the assigned
+    ship is not SUBJECT_TO EU_ETS. `open_loop_banned` holds when the ship is SUBJECT_TO a binding
+    regulation with an `open_loop_banned` property that APPLIES_TO the port.
+
+    Returns:
+        DataFrame with seq, port_id, ets_factor, open_loop_banned ordered by seq.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (r:Route {id: $rid})-[h:HAS_LEG]->(:Leg)-[:ARRIVES_AT]->(p:Port), "
+        "      (r)-[h2:HAS_LEG]->(:Leg)-[:DEPARTS_FROM]->(p) "
+        "WHERE h2.seq = h.seq + 1 "
+        "MATCH (g:Regulation {id: 'EU_ETS'}) "
+        "OPTIONAL MATCH (s:Ship)-[:ASSIGNED_TO]->(r) "
+        "WITH h.seq AS seq, p, g, s, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, "
+        "     [i IN range(0, size(g.phase_in_years) - 1) "
+        "      WHERE g.phase_in_years[i] <= $year | g.phase_in_values[i]] AS known "
+        "WITH seq, p, g, s, subject, "
+        "     CASE WHEN size(known) = 0 THEN 0.0 ELSE known[-1] END AS ph "
+        "RETURN seq, p.id AS port_id, "
+        "  CASE WHEN NOT subject THEN 0.0 "
+        "       WHEN p.eu THEN g.coverage_berth_eu * ph "
+        "       ELSE g.coverage_berth_non_eu * ph END AS ets_factor, "
+        "  EXISTS { MATCH (s)-[:SUBJECT_TO]->(b:Regulation {binding: true})-[:APPLIES_TO]->(p) "
+        "           WHERE b.open_loop_banned IS NOT NULL } AS open_loop_banned "
+        "ORDER BY seq",
+        rid=route_id,
+        year=year,
+    )
+    return pd.DataFrame(
+        [dict(r) for r in rows], columns=["seq", "port_id", "ets_factor", "open_loop_banned"]
+    )

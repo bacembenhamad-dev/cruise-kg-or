@@ -24,3 +24,14 @@ KG_RULES = pd.DataFrame(
 )
 
 ETS_2026 = {1: 1.0, 2: 0.5, 3: 0.5, 4: 1.0, 5: 1.0, 6: 1.0}
+
+BERTH_2026 = pd.DataFrame(
+    [
+        (1, "BCN", 1.0, True),
+        (2, "LGO", 0.0, False),
+        (3, "PMO", 1.0, False),
+        (4, "NAP", 1.0, False),
+        (5, "LIV", 1.0, False),
+    ],
+    columns=["seq", "port_id", "ets_factor", "open_loop_banned"],
+)
