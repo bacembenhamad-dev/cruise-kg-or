@@ -1,12 +1,20 @@
 from dataclasses import replace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from cruise.data.distances import load_distance_matrix
 from cruise.data.fleet import load_itinerary
 from cruise.models.legs import itinerary_legs
-from cruise.models.m1 import COLUMNS, leg_warnings, m1_table, output_stem, run_header
+from cruise.models.m1 import (
+    COLUMNS,
+    _printable,
+    leg_warnings,
+    m1_table,
+    output_stem,
+    run_header,
+)
 from cruise.models.routing import RoutingContext, route_itinerary, routing_context
 from tests.constants import ETS_2026, KG_RULES
 
@@ -86,3 +94,15 @@ def test_comfort_penalty_has_its_own_column(table):
 @pytest.mark.unit
 def test_output_stem_takes_a_prefix():
     assert output_stem("calm", None, "hybrid", "hybrid", prefix="m2") == "m2_calm"
+
+
+@pytest.mark.unit
+def test_printable_rounds_without_negative_zero():
+    df = pd.DataFrame(
+        {"nm": [188.14], "nm M2": [-0.04], "x": [-0.001], "y": [float("nan")], "n": [3]}
+    )
+    out = _printable(df)
+    assert out.loc[0, "nm"] == 188.1 and out.loc[0, "y"] != out.loc[0, "y"]
+    assert not np.signbit(out.loc[0, "nm M2"]) and not np.signbit(out.loc[0, "x"])
+    assert "-0.0" not in out.to_string(index=False)
+    assert out["n"].tolist() == [3]

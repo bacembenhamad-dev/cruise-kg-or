@@ -9,11 +9,13 @@ from cruise.data.distances import DistanceMatrix
 from cruise.data.fleet import Ship
 from cruise.data.seed_files import Param
 from cruise.models.arc_cost import CostModel
+from cruise.models.dijkstra import NoRoute
 from cruise.models.economics import CallEconomics, leg_economics
 from cruise.models.legs import LegSpec, published_times
 from cruise.models.m2_lp import (
     Schedule,
     ScheduleCost,
+    ScheduleInfeasible,
     ScheduleProblem,
     evaluate_schedule,
     schedule_problem,
@@ -117,16 +119,28 @@ def plan_cruise(
     `converged` False.
 
     Raises:
-        NoRoute, SnapshotError, ScheduleInfeasible: propagated from M1 and M2.
+        NoRoute, ScheduleInfeasible: from M1 and M2, the message prefixed with "passe {j} : ",
+            the fixed-point pass that raised it.
+        SnapshotError: propagated from M1.
     """
     pub_dep, pub_arr = published_times(legs, dm)
     prev = np.concatenate([pub_dep, pub_arr])
     cur_legs = legs
     first: tuple[list[LegRoute], ScheduleProblem, ScheduleCost] | None = None
     for j in range(1, settings.max_passes + 1):
-        routes = route_itinerary(
-            router, gw, cm, cur_legs, ets, h_max_m=h_max_m, w_max_kn=w_max_kn, max_passes=m1_passes
-        )
+        try:
+            routes = route_itinerary(
+                router,
+                gw,
+                cm,
+                cur_legs,
+                ets,
+                h_max_m=h_max_m,
+                w_max_kn=w_max_kn,
+                max_passes=m1_passes,
+            )
+        except NoRoute as exc:
+            raise NoRoute(f"passe {j} : {exc}") from exc
         econ = [
             leg_economics(cm, r, leg.seq, ets[leg.seq], settings.p_hotel_mw)
             for r, leg in zip(routes, cur_legs, strict=True)
@@ -143,7 +157,10 @@ def plan_cruise(
             tangents=settings.tangents,
             refine=settings.refine_tangents,
         )
-        sched = solve_schedule(prob)
+        try:
+            sched = solve_schedule(prob)
+        except ScheduleInfeasible as exc:
+            raise ScheduleInfeasible(f"passe {j} : {exc}") from exc
         cur = np.concatenate([sched.dep_h, sched.arr_h])
         eta = np.array([r.eta_h for r in routes])
         shift = float(max(np.max(np.abs(cur - prev)), np.max(np.abs(eta - sched.arr_h))))

@@ -7,6 +7,7 @@ from cruise.models.m1 import _printable
 from cruise.models.m2 import (
     CALL_COLUMNS,
     HOUR_COLUMNS,
+    HOUR_LEGEND,
     LEG_COLUMNS,
     TOTAL_ROWS,
     hour_value_table,
@@ -15,6 +16,8 @@ from cruise.models.m2 import (
     m2_legs_table,
     m2_totals_table,
     m2_warnings,
+    main,
+    printed_tables,
     row_label,
 )
 from cruise.models.m2_lp import HourValue
@@ -107,13 +110,14 @@ def test_row_label_names_ports():
 
 
 @pytest.mark.unit
-def test_m2_header_and_warnings(calm_plan, scen, router, params):
+def test_m2_header_and_warnings(calm_plan, params):
     from cruise.config import load_config
     from cruise.data.fleet import load_ship
     from cruise.models.schedule import m2_settings
 
     settings = m2_settings(params, load_config(), load_ship())
-    lines = m2_header(calm_plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+    lines = m2_header(calm_plan, settings)
+    assert not any(ln.startswith(("Scénario", "Limites", "Zones")) for ln in lines)
     assert any("160.80" in ln for ln in lines)
     assert any(ln.startswith("Point fixe M1 ↔ M2 :") for ln in lines)
     assert any(ln.startswith("Écart PL / coût exact : ") for ln in lines)
@@ -122,7 +126,7 @@ def test_m2_header_and_warnings(calm_plan, scen, router, params):
 
 
 @pytest.mark.unit
-def test_header_names_the_tangent_refinement(calm_plan, scen, router, params):
+def test_header_names_the_tangent_refinement(calm_plan, params):
     from cruise.config import load_config
     from cruise.data.fleet import load_ship
     from cruise.models.schedule import m2_settings
@@ -131,7 +135,7 @@ def test_header_names_the_tangent_refinement(calm_plan, scen, router, params):
     assert calm_plan.problem.refine and calm_plan.schedule.solves > 1
 
     def lines(plan):
-        return m2_header(plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+        return m2_header(plan, settings)
 
     refined = (
         f"12 tangentes + raffinement au point optimal ({calm_plan.schedule.solves} résolutions)"
@@ -146,7 +150,7 @@ def test_header_names_the_tangent_refinement(calm_plan, scen, router, params):
 
 
 @pytest.mark.unit
-def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, scen, router, params):
+def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, params):
     from cruise.config import load_config
     from cruise.data.fleet import load_ship
     from cruise.models.schedule import m2_settings
@@ -154,7 +158,7 @@ def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, scen, router, params
     settings = m2_settings(params, load_config(), load_ship())
 
     def gap_line(plan):
-        lines = m2_header(plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+        lines = m2_header(plan, settings)
         return next(ln for ln in lines if ln.startswith("Écart PL / coût exact : "))
 
     exact = calm_plan.optimised.total_eur
@@ -167,3 +171,74 @@ def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, scen, router, params
         schedule=dataclasses.replace(calm_plan.schedule, objective_eur=exact * 1.05),
     )
     assert gap_line(high) == "Écart PL / coût exact : -5.00%"
+    tiny = dataclasses.replace(
+        calm_plan,
+        schedule=dataclasses.replace(calm_plan.schedule, objective_eur=exact * (1 + 1e-7)),
+    )
+    assert gap_line(tiny) == "Écart PL / coût exact : 0.00%"
+
+
+@pytest.mark.unit
+def test_hour_table_prints_its_legend_and_no_negative_zero(calm_plan):
+    ports = [calm_plan.legs[0].a] + [leg.b for leg in calm_plan.legs]
+    tables = {
+        "legs": m2_legs_table(calm_plan),
+        "calls": m2_calls_table(calm_plan),
+        "totals": m2_totals_table(calm_plan),
+        "duals": hour_value_table(calm_plan, ports),
+    }
+    text = printed_tables(tables)
+    assert text == [_printable(df).to_string(index=False) for df in tables.values()] + [HOUR_LEGEND]
+    assert "\n" not in HOUR_LEGEND
+    for part in ("escale", "T_end", "relâchée", "resserrée", "NaN"):
+        assert part in HOUR_LEGEND
+    assert not any("-0.00" in block for block in text)
+
+
+def _main_until_plan(monkeypatch, exc):
+    """Run m2.main on the Mistral rejeu with the knowledge graph and plan_cruise faked, the
+    latter raising `exc`; return the SystemExit."""
+    import pandas as pd
+
+    from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
+
+    class _Driver:
+        def close(self):
+            pass
+
+    ets = pd.DataFrame(
+        [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)],
+        columns=["seq", "dep", "arr", "ets_factor"],
+    )
+
+    def boom(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr("cruise.kg.driver.get_driver", _Driver)
+    monkeypatch.setattr("cruise.kg.queries.leg_ets_factors", lambda *a: ets)
+    monkeypatch.setattr("cruise.kg.queries.routing_rules", lambda *a: KG_RULES)
+    monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
+    monkeypatch.setattr("cruise.models.schedule.plan_cruise", boom)
+    with pytest.raises(SystemExit) as stop:
+        main(["mistral_2025_03", "--h-max", "3.5"])
+    return stop.value
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kind, lead",
+    [
+        ("no_route", "Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : passe 1 : "),
+        ("infeasible", "M2 : aucun horaire ne respecte les fenêtres : passe 1 : "),
+    ],
+)
+def test_main_prints_the_run_header_before_an_exit(monkeypatch, capsys, kind, lead):
+    from cruise.models.dijkstra import NoRoute
+    from cruise.models.m2_lp import ScheduleInfeasible
+
+    exc = NoRoute("passe 1 : x") if kind == "no_route" else ScheduleInfeasible("passe 1 : x")
+    assert _main_until_plan(monkeypatch, exc).code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("Scénario mistral_2025_03 : ")
+    assert lines[1].startswith("Limites : Hs ≤ 3.5 m")
+    assert lines[-1] == lead + "x"

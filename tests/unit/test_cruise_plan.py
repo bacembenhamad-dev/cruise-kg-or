@@ -7,7 +7,9 @@ import pytest
 from cruise.config import load_config
 from cruise.data.distances import load_distance_matrix
 from cruise.data.fleet import load_itinerary, load_ship
+from cruise.models.dijkstra import NoRoute
 from cruise.models.economics import call_economics
+from cruise.models.m2_lp import ScheduleInfeasible
 from cruise.models.schedule import m2_settings, plan_cruise
 from cruise.weather.sampling import graph_weather
 from tests.constants import BERTH_2026, ETS_2026
@@ -90,3 +92,36 @@ def test_replay_plan_flags_are_consistent(router, sea_graph, scen, cm, published
     if plan.converged:
         assert plan.max_shift_h < 0.25
     assert all(r.within_limits for r in plan.routes)
+
+
+@pytest.mark.unit
+def test_no_route_names_the_fixed_point_pass(router, sea_graph, scen, cm, published_legs, params):
+    """P4: on the Mistral rejeu at 3.5 m, M1 finds no route for leg 1 in pass 1."""
+    gw = graph_weather(sea_graph, scen["mistral_2025_03"], 40.0)
+    settings = m2_settings(params, load_config(), load_ship())
+    stays = call_economics(cm, BERTH_2026, load_itinerary(), settings.p_hotel_mw)
+    with pytest.raises(NoRoute, match=r"^passe 1 : no route MRS -> BCN") as err:
+        plan_cruise(
+            router,
+            gw,
+            cm,
+            published_legs,
+            load_distance_matrix(),
+            ETS_2026,
+            stays,
+            settings,
+            h_max_m=3.5,
+            w_max_kn=45.0,
+        )
+    assert isinstance(err.value.__cause__, NoRoute)
+
+
+@pytest.mark.unit
+def test_infeasible_schedule_names_the_fixed_point_pass(
+    router, calm_gw, cm, published_legs, params
+):
+    """At 12 kn leg 1 (188 nm) cannot reach BCN within its 14 h window."""
+    settings = dataclasses.replace(m2_settings(params, load_config(), load_ship()), v_max_kn=12.0)
+    with pytest.raises(ScheduleInfeasible, match=r"^passe 1 : leg 1 \(MRS -> BCN\)") as err:
+        _plan(router, calm_gw, cm, published_legs, settings)
+    assert isinstance(err.value.__cause__, ScheduleInfeasible)

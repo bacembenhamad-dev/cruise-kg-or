@@ -6,11 +6,9 @@ Tables keep full precision; round for printing with `m1._printable`.
 import numpy as np
 import pandas as pd
 
-from cruise.models.m1 import leg_warnings, run_header
+from cruise.models.m1 import _printable, leg_warnings
 from cruise.models.m2_lp import active_duals, value_of_hour
-from cruise.models.routing import RoutingContext
 from cruise.models.schedule import CruisePlan, M2Settings
-from cruise.weather.snapshot import WeatherSnapshot
 
 LEG_COLUMNS = [
     "Leg",
@@ -55,6 +53,11 @@ TOTAL_ROWS = [
     "Heures à terre",
 ]
 HOUR_COLUMNS = ["Contrainte", "Dual (€/h)", "Diff. finie +δ (€/h)", "Diff. finie −δ (€/h)"]
+HOUR_LEGEND = (
+    "Légende : +δ / −δ = escale : durée minimale + δ / − δ ; croisière : T_end + δ / − δ ; "
+    "fenêtres et vitesses : borne relâchée / resserrée de δ = 0.001 h ; "
+    "NaN : la résolution resserrée est infaisable"
+)
 
 _RELAXED = "(gain si relâchée d'1 h)"
 _WINDOW_LABELS = {
@@ -174,22 +177,25 @@ def hour_value_table(plan: CruisePlan, ports: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=HOUR_COLUMNS)
 
 
-def m2_header(
-    plan: CruisePlan,
-    snap: WeatherSnapshot,
-    settings: M2Settings,
-    egcs: str,
-    h_max_m: float,
-    w_max_kn: float,
-    ctx: RoutingContext,
-) -> list[str]:
-    """M1 header lines plus the M2 assumptions, fixed-point outcome and LP gap."""
+def printed_tables(tables: dict[str, pd.DataFrame]) -> list[str]:
+    """Each table as printed (rounded by `m1._printable`), with `HOUR_LEGEND` right after the
+    value-of-hour table (key "duals")."""
+    blocks = []
+    for name, df in tables.items():
+        blocks.append(_printable(df).to_string(index=False))
+        if name == "duals":
+            blocks.append(HOUR_LEGEND)
+    return blocks
+
+
+def m2_header(plan: CruisePlan, settings: M2Settings) -> list[str]:
+    """M2 header lines, printed after the M1 run header (`m1.run_header`): the M2 assumptions,
+    the fixed-point outcome and the LP gap."""
     prob = plan.problem
-    lines = run_header(snap, h_max_m, w_max_kn, egcs, ctx)
-    lines.append(
+    lines = [
         f"Fenêtres : horaires publiés ± {settings.window_tol_h:g} h ; "
         "escale minimale = durée publiée (supposé)"
-    )
+    ]
     if plan.legs[-1].arr_h is None:
         lines.append(
             f"Arrivée finale à {prob.legs[-1].b} non publiée : T_end = {prob.t_end_h:.2f} h "
@@ -209,7 +215,10 @@ def m2_header(
     )
     exact = plan.optimised.total_eur
     gap = (exact - plan.schedule.objective_eur) / exact  # tangents under-estimate: >= 0
-    lines.append(f"Écart PL / coût exact : {gap:.2%}")
+    gap_text = f"{gap:.2%}"
+    if gap_text == "-0.00%":  # a gap of a few 1e-8 below zero is HiGHS's tolerance, not a sign
+        gap_text = "0.00%"
+    lines.append(f"Écart PL / coût exact : {gap_text}")
     return lines
 
 
@@ -225,8 +234,9 @@ def m2_warnings(plan: CruisePlan, h_max_m: float, w_max_kn: float) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Plan the cruise on a scenario (M1 <-> M2 fixed point), print the header, the four tables
-    and the warnings, and write outputs/<stem>_{legs,calls,totals,duals}.csv.
+    """Print the M1 run header, plan the cruise on a scenario (M1 <-> M2 fixed point), then print
+    the M2 header, the four tables (the legend under the value of an hour) and the warnings, and
+    write outputs/<stem>_{legs,calls,totals,duals}.csv.
 
     Exits with status 1 when M1 finds no route for a leg or when no schedule respects the
     windows; neither is a proof that the cruise is infeasible.
@@ -246,7 +256,7 @@ def main(argv: list[str] | None = None) -> None:
     from cruise.models.dijkstra import NoRoute
     from cruise.models.economics import call_economics
     from cruise.models.legs import ets_by_leg, itinerary_legs
-    from cruise.models.m1 import _parser, _printable, output_stem
+    from cruise.models.m1 import _parser, output_stem, run_header
     from cruise.models.m2_lp import ScheduleInfeasible
     from cruise.models.routing import LegRouter, routing_context
     from cruise.models.schedule import m2_settings, plan_cruise
@@ -284,6 +294,7 @@ def main(argv: list[str] | None = None) -> None:
     router = LegRouter(graph, ctx)
     snap = snaps[args.scenario]
     gw = graph_weather(graph, snap, cfg["routing"]["weather_max_nm"])
+    print("\n".join(run_header(snap, h_max, w_max, args.egcs, ctx)))
     try:
         plan = plan_cruise(
             router,
@@ -312,9 +323,7 @@ def main(argv: list[str] | None = None) -> None:
         "totals": m2_totals_table(plan),
         "duals": hour_value_table(plan, ports),
     }
-    print("\n".join(m2_header(plan, snap, settings, args.egcs, h_max, w_max, ctx)))
-    for df in tables.values():
-        print(_printable(df).to_string(index=False))
+    print("\n".join(m2_header(plan, settings) + printed_tables(tables)))
     for line in m2_warnings(plan, h_max, w_max):
         print(line)
     out_dir = Path("outputs")
