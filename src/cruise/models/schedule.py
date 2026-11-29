@@ -89,7 +89,7 @@ class CruisePlan:
     pub_arr_h: np.ndarray
     passes: int
     converged: bool
-    max_shift_h: float  # largest |hour change| of the last pass
+    max_shift_h: float  # last pass: largest |hour change| or |M1 ETA - M2 arrival|
 
 
 def plan_cruise(
@@ -107,6 +107,10 @@ def plan_cruise(
     m1_passes: int = 3,
 ) -> CruisePlan:
     """Alternate M1 routing and M2 scheduling until the hours move less than `tol_h`.
+
+    A pass shifts by the largest change of an M2 hour from the previous schedule, or the largest
+    gap between an M1 route's ETA and M2's arrival on that route if larger (a route sailed at
+    the previous pass's speed has not settled). Converged when the shift is below `tol_h`.
 
     The windows are always the published hours +- tolerance; only the routes (hence the leg
     economics) change between passes. Stops after `settings.max_passes` passes otherwise, with
@@ -141,7 +145,8 @@ def plan_cruise(
         )
         sched = solve_schedule(prob)
         cur = np.concatenate([sched.dep_h, sched.arr_h])
-        shift = float(np.max(np.abs(cur - prev)))
+        eta = np.array([r.eta_h for r in routes])
+        shift = float(max(np.max(np.abs(cur - prev)), np.max(np.abs(eta - sched.arr_h))))
         if first is None:
             first = (routes, prob, evaluate_schedule(prob, dep_h=pub_dep, arr_h=pub_arr))
         if shift < settings.tol_h or j == settings.max_passes:
