@@ -103,6 +103,12 @@ def calm_stay(
     )
 
 
+def between_one_sided(hv, slack=0.02, eps=1e-6):
+    """True when the HiGHS dual of `hv` lies between its two one-sided differences (± slack)."""
+    lo, hi = sorted((hv.plus_eur_per_h, hv.minus_eur_per_h))
+    return lo - slack * abs(lo) - eps <= hv.dual_eur_per_h <= hi + slack * abs(hi) + eps
+
+
 def toy_problem(cm, nms, ets, pub, tol=1.0, tangents=12) -> ScheduleProblem:
     """Calm toy cruise: one leg per nm and ETS share, timetable `pub` (TWO or THREE) ± tol."""
     legs = [calm_leg(cm, k, nm, e) for k, (nm, e) in enumerate(zip(nms, ets), start=1)]

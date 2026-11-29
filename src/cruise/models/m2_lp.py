@@ -8,7 +8,7 @@ to each right-hand side. KPIs are always computed on the exact f_k (:func:`evalu
 """
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.optimize import linprog
@@ -121,6 +121,31 @@ class ScheduleCost:
     ashore_h: float
 
 
+@dataclass(frozen=True)
+class HourValue:
+    """Value of one hour on one LP row (EUR/h): the HiGHS dual and two one-sided differences.
+
+    The three fields share one sense per row, so the dual lies between plus and minus; with
+    cost the LP objective re-solved after moving the row's parameter by ±δ:
+
+    - ``stay_i``: cost of one more compulsory hour at call i (min stay s), >= 0;
+      plus = (cost(s+δ) − cost(s))/δ, minus = (cost(s) − cost(s−δ))/δ.
+    - ``t_end``: saving of one more cruise hour (A_m = T);
+      plus = (cost(T) − cost(T+δ))/δ, minus = (cost(T−δ) − cost(T))/δ.
+    - window and speed rows (:func:`active_duals`): saving per hour of relaxing the row's rhs b,
+      i.e. arr_hi/dep_hi one hour later, arr_lo/dep_lo one hour earlier, the v_max floor on t_k
+      one hour lower, the v_min ceiling on t_k one hour higher;
+      plus = (cost(b) − cost(b+δ))/δ (relaxed), minus = (cost(b−δ) − cost(b))/δ (tightened).
+
+    dual = −marginal in every case. A difference whose re-solve is infeasible is NaN.
+    """
+
+    row: str
+    dual_eur_per_h: float
+    plus_eur_per_h: float  # re-solved with the parameter + δ
+    minus_eur_per_h: float  # re-solved with the parameter − δ
+
+
 def schedule_problem(
     legs: list[LegEconomics],
     stays: list[CallEconomics],
@@ -215,21 +240,24 @@ class _Rows:
         self.rhs.append(float(rhs))
         self.names.append(name)
 
-    def matrix(self) -> tuple[np.ndarray, np.ndarray]:
-        return np.array(self.rows).reshape(-1, self.n), np.array(self.rhs)
+    def matrix(self, rhs_shift: dict[str, float]) -> tuple[np.ndarray, np.ndarray]:
+        """Coefficients and rhs, with rhs_shift[name] added to the rhs of the row `name`."""
+        b = np.array(self.rhs)
+        for k, name in enumerate(self.names):
+            b[k] += rhs_shift.get(name, 0.0)
+        return np.array(self.rows).reshape(-1, self.n), b
 
 
-def solve_schedule(prob: ScheduleProblem) -> Schedule:
-    """Cheapest schedule of `prob` on the tangent fuel curve (spec §4 M2-PL), by HiGHS.
+def _columns(m: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Indices of D_0.., A_1.., t_1.., y_1.. in x."""
+    d_ix, a_ix, t_ix, y_ix = (np.arange(m) + o * m for o in range(4))
+    return d_ix, a_ix, t_ix, y_ix
 
-    Raises:
-        ScheduleInfeasible: when a leg cannot meet its own bounds (named with its hours), or
-            HiGHS proves the LP infeasible.
-        RuntimeError: on any other HiGHS failure.
-    """
-    _check_legs(prob)
+
+def _lp(prob: ScheduleProblem) -> tuple[np.ndarray, _Rows, _Rows]:
+    """Cost vector, equality rows and <= rows of the M2-PL LP of `prob`."""
     m = len(prob.legs)
-    d_ix, a_ix, t_ix, y_ix = (np.arange(m) + o * m for o in range(4))  # D_0.., A_1.., t_1.., y_1..
+    d_ix, a_ix, t_ix, y_ix = _columns(m)
     eq, ub = _Rows(4 * m), _Rows(4 * m)
 
     eq.add("dep_0", {d_ix[0]: 1.0}, prob.dep0_h)
@@ -269,9 +297,31 @@ def solve_schedule(prob: ScheduleProblem) -> Schedule:
         c_i -= prob.shore_value_eur_per_h[i - 1]
         c[d_ix[i]] += c_i
         c[a_ix[i - 1]] -= c_i
+    return c, eq, ub
 
-    a_eq, b_eq = eq.matrix()
-    a_ub, b_ub = ub.matrix()
+
+def solve_schedule(prob: ScheduleProblem) -> Schedule:
+    """Cheapest schedule of `prob` on the tangent fuel curve (spec §4 M2-PL), by HiGHS.
+
+    Raises:
+        ScheduleInfeasible: when a leg cannot meet its own bounds (named with its hours), or
+            HiGHS proves the LP infeasible.
+        RuntimeError: on any other HiGHS failure.
+    """
+    _check_legs(prob)
+    return _solve(prob, {})
+
+
+def _solve(prob: ScheduleProblem, rhs_shift: dict[str, float]) -> Schedule:
+    """HiGHS optimum of the LP of `prob` with rhs_shift[name] added to the rhs b of row `name`."""
+    m = len(prob.legs)
+    d_ix, a_ix, t_ix, y_ix = _columns(m)
+    c, eq, ub = _lp(prob)
+    unknown = set(rhs_shift) - set(eq.names) - set(ub.names)
+    if unknown:
+        raise KeyError(f"no LP row named {sorted(unknown)}")
+    a_eq, b_eq = eq.matrix(rhs_shift)
+    a_ub, b_ub = ub.matrix(rhs_shift)
     t0 = time.perf_counter()
     res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
     solve_s = time.perf_counter() - t0
@@ -350,3 +400,81 @@ def _burn(
     """Fuel EUR, ETS EUR and tCO2 of each element of `fuel` (t), burnt as `mixes`."""
     co2 = fuel * np.array([mix.cf for mix in mixes])
     return fuel * np.array([mix.eur_per_t for mix in mixes]), eua_eur * co2 * phi, co2
+
+
+_ACTIVE_FAMILIES = ("arr_lo_", "arr_hi_", "dep_lo_", "dep_hi_", "vmax_", "vmin_")
+
+
+def _check_delta(delta_h: float) -> None:
+    """ValueError unless the finite-difference step is finite and > 0."""
+    if not (np.isfinite(delta_h) and delta_h > 0.0):
+        raise ValueError(f"delta_h must be finite and > 0, got {delta_h}")
+
+
+def _cost_eur(prob: ScheduleProblem, rhs_shift: dict[str, float]) -> float:
+    """LP objective of `prob` with rhs_shift on its named rows; NaN when that LP is infeasible."""
+    try:
+        _check_legs(prob)
+        return _solve(prob, rhs_shift).objective_eur
+    except ScheduleInfeasible:
+        return float("nan")
+
+
+def _stay_cost_eur(prob: ScheduleProblem, i: int, shift_h: float) -> float:
+    """LP objective with the minimum stay at call i moved by `shift_h`, NaN when infeasible."""
+    min_stay = prob.min_stay_h.copy()
+    min_stay[i - 1] += shift_h
+    return _cost_eur(replace(prob, min_stay_h=min_stay), {})
+
+
+def value_of_hour(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3) -> list[HourValue]:
+    """Value of one more hour of each minimum stay, then of the cruise end (spec §9.2).
+
+    `sched` is the optimum of `prob`. Each row carries the HiGHS dual (−marginal) and the two
+    one-sided differences from re-solves with min_stay_h[i-1] or t_end_h moved by ±delta_h; the
+    signs are in :class:`HourValue`. At a degenerate vertex the dual is one subgradient: it
+    still lies between plus and minus, which then differ.
+
+    Raises:
+        ValueError: unless delta_h is finite and > 0.
+    """
+    _check_delta(delta_h)
+    cost, d = sched.objective_eur, delta_h
+    values = []
+    for i in range(1, len(prob.legs)):
+        up, down = (_stay_cost_eur(prob, i, s) for s in (d, -d))
+        row = f"stay_{i}"
+        values.append(HourValue(row, -sched.marginals[row], (up - cost) / d, (cost - down) / d))
+    up, down = (_cost_eur(replace(prob, t_end_h=prob.t_end_h + s), {}) for s in (d, -d))
+    values.append(HourValue("t_end", -sched.marginals["t_end"], (cost - up) / d, (down - cost) / d))
+    return values
+
+
+def active_duals(
+    prob: ScheduleProblem, sched: Schedule, tol: float = 1e-6, delta_h: float = 1e-3
+) -> list[HourValue]:
+    """Every binding window and speed row of `sched` (the optimum of `prob`), in LP row order.
+
+    A <= row of the families arr_lo_, arr_hi_, dep_lo_, dep_hi_, vmax_ and vmin_ binds when
+    |b − a·x| <= tol·max(1, |b|). Rows are chosen by slack, never by the size of the marginal:
+    at a degenerate vertex a binding row can carry a zero marginal and still cost money when
+    tightened. Each row is re-solved with its rhs b shifted by ±delta_h, so plus and minus are
+    the one-sided derivatives of the objective with respect to b, in EUR saved per hour of
+    relaxation (signs in :class:`HourValue`); minus is NaN where the tightened LP is infeasible.
+
+    Raises:
+        ValueError: unless tol >= 0 and delta_h is finite and > 0.
+    """
+    _check_delta(delta_h)
+    if not tol >= 0.0:
+        raise ValueError(f"tol must be >= 0, got {tol}")
+    _, _, ub = _lp(prob)
+    a_ub, b_ub = ub.matrix({})
+    x = np.concatenate([sched.dep_h, sched.arr_h, sched.sail_h, sched.fuel_lp_t])
+    cost, d = sched.objective_eur, delta_h
+    rows = []
+    for name, b, slack in zip(ub.names, b_ub, b_ub - a_ub @ x, strict=True):
+        if name.startswith(_ACTIVE_FAMILIES) and abs(slack) <= tol * max(1.0, abs(b)):
+            up, down = (_cost_eur(prob, {name: s}) for s in (d, -d))
+            rows.append(HourValue(name, -sched.marginals[name], (cost - up) / d, (down - cost) / d))
+    return rows
