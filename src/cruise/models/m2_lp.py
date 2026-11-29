@@ -415,7 +415,7 @@ def _solve(
         v_kn=nm / x[t_ix],
         fuel_lp_t=x[y_ix],
         objective_eur=float(res.fun),
-        marginals={n: float(v) for n, v in zip(eq.names + ub.names, marginals)},
+        marginals={n: float(v) for n, v in zip(eq.names + ub.names, marginals, strict=True)},
         solve_s=solve_s,
         taus=taus,
         solves=1,

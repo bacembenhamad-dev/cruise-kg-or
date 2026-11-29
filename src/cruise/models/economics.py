@@ -45,7 +45,7 @@ class LegEconomics:
     hotel: FuelMix
     ets_factor: float
 
-    def prop_fuel_t(self, sail_h):
+    def prop_fuel_t(self, sail_h: float | np.ndarray) -> float | np.ndarray:
         """Propulsion fuel in tonnes for a sailing time `sail_h` (float or array)."""
         return self.fuel_coef * (self.nm / np.asarray(sail_h, dtype=float)) ** (self.n_exp - 1.0)
 
