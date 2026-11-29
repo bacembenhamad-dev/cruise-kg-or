@@ -1,0 +1,94 @@
+import dataclasses
+import math
+
+import pytest
+
+from cruise.models.m2 import (
+    CALL_COLUMNS,
+    HOUR_COLUMNS,
+    LEG_COLUMNS,
+    TOTAL_ROWS,
+    hour_value_table,
+    m2_calls_table,
+    m2_header,
+    m2_legs_table,
+    m2_totals_table,
+    m2_warnings,
+    row_label,
+)
+from cruise.models.m2_lp import HourValue
+from tests.synthetic import between_one_sided
+
+
+@pytest.mark.unit
+def test_m2_legs_table(calm_plan):
+    df = m2_legs_table(calm_plan)
+    assert list(df.columns) == LEG_COLUMNS and len(df) == 6
+    assert df["Coût M2 (€)"].sum() == pytest.approx(calm_plan.optimised.leg_eur.sum())
+    assert (df["Écart tangentes (%)"] >= -1e-9).all() and (df["Écart tangentes (%)"] < 1.0).all()
+
+
+@pytest.mark.unit
+def test_m2_totals_table(calm_plan):
+    df = m2_totals_table(calm_plan).set_index("Indicateur")
+    assert list(df.index) == TOTAL_ROWS
+    assert df.loc["Coût total (€)", "M2"] == pytest.approx(calm_plan.optimised.total_eur)
+    assert df.loc["Heures à terre", "Publié"] == pytest.approx(49.0)
+    row = df.loc["Carburant (t)"]
+    assert row["Écart"] == pytest.approx(row["M2"] - row["Publié"])
+    assert row["Écart (%)"] == pytest.approx(100 * row["Écart"] / row["Publié"])
+
+
+@pytest.mark.unit
+def test_m2_calls_table(calm_plan):
+    df = m2_calls_table(calm_plan)
+    assert list(df.columns) == CALL_COLUMNS and len(df) == 5
+    assert list(df["Port"]) == ["BCN", "LGO", "PMO", "NAP", "LIV"]
+    assert df.set_index("Port").loc["LGO", "Part ETS à quai"] == 0.0
+
+
+@pytest.mark.unit
+def test_hour_value_table(calm_plan):
+    ports = [calm_plan.legs[0].a] + [leg.b for leg in calm_plan.legs]
+    df = hour_value_table(calm_plan, ports)
+    assert list(df.columns) == HOUR_COLUMNS
+    labels = list(df["Contrainte"])
+    assert labels[:5] == [row_label(f"stay_{i}", ports) for i in range(1, 6)]
+    assert labels[5] == row_label("t_end", ports)
+    assert not df.iloc[:6].isna().any().any()
+    for _, r in df.iloc[6:].iterrows():
+        assert math.isfinite(r["Diff. finie +δ (€/h)"])
+        hv = HourValue(
+            r["Contrainte"],
+            r["Dual (€/h)"],
+            r["Diff. finie +δ (€/h)"],
+            r["Diff. finie −δ (€/h)"],
+        )
+        if math.isfinite(hv.minus_eur_per_h):
+            assert between_one_sided(hv)
+
+
+@pytest.mark.unit
+def test_row_label_names_ports():
+    ports = ["BCN", "LGO", "PMO"]
+    assert "BCN" in row_label("stay_0", ports)
+    assert "LGO" in row_label("stay_1", ports)
+    assert "croisière" in row_label("t_end", ports)
+    assert row_label("arr_hi_2", ports) == "Arrivée au plus tard à PMO (gain si relâchée d'1 h)"
+    assert row_label("vmax_3", ports) == "Vitesse max, trajet 3 (gain si relâchée d'1 h)"
+    assert row_label("dep_lo_1", ports).startswith("Départ au plus tôt de LGO")
+
+
+@pytest.mark.unit
+def test_m2_header_and_warnings(calm_plan, scen, router, params):
+    from cruise.config import load_config
+    from cruise.data.fleet import load_ship
+    from cruise.models.schedule import m2_settings
+
+    settings = m2_settings(params, load_config(), load_ship())
+    lines = m2_header(calm_plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+    assert any("160.80" in ln for ln in lines)
+    assert any(ln.startswith("Point fixe M1 ↔ M2 :") for ln in lines)
+    assert any(ln.startswith("Écart PL / coût exact : ") for ln in lines)
+    bad = dataclasses.replace(calm_plan, converged=False)
+    assert m2_warnings(bad, 5.0, 45.0)[0].startswith("Point fixe M1 ↔ M2 non convergé")
