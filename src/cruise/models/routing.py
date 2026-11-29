@@ -83,7 +83,8 @@ class LegRoute:
 
     Every total is over the route arcs, with each arc's weather read at the realised hour of
     its tail. `max_hs_m` / `max_wind_kn` ignore missing values (NaN only when every route arc
-    is unknown); `nm_unknown` sums the arcs whose Hs or wind is missing.
+    is unknown); `nm_unknown` sums the arcs whose Hs or wind is missing. `cost_eur` is the
+    routing objective, comfort included; `cost_eur - comfort_eur` is fuel plus ETS.
 
     Pruning uses the estimated hours of the last pass, so a route with `converged=False` may
     exceed `h_max_m` or `w_max_kn` at its realised hours. `within_limits` is
@@ -110,6 +111,10 @@ class LegRoute:
     passes: int
     converged: bool
     within_limits: bool
+    arc_nm: np.ndarray  # route arcs in path order, with Hs at the realised hours (NaN: unknown)
+    arc_hs: np.ndarray
+    arc_compliant: np.ndarray
+    comfort_eur: float  # the comfort part of cost_eur: lambda_C * exposure_h
 
 
 def _window(snap: WeatherSnapshot) -> str:
@@ -179,6 +184,7 @@ def _route_totals(
         "fuel_t": float(fuel.sum()),
         "co2_t": float(co2_t(cm, fuel, compliant).sum()),
         "cost_eur": float(arc_cost_eur(cm, nm, v_kn, hs, ets_factor, compliant).sum()),
+        "comfort_eur": float(cm.lambda_comf_eur_per_h * (nm[rough] / v_kn).sum()),
         "max_hs_m": float(np.fmax.reduce(hs)),
         "max_wind_kn": float(np.fmax.reduce(wind)),
         "exposure_h": float((nm[rough] / v_kn).sum()),
@@ -293,6 +299,9 @@ def route_leg(
         node_hours=real[path],
         eta_h=t_dep_h + total_nm / v_kn,
         **totals,
+        arc_nm=nm,
+        arc_hs=hs,
+        arc_compliant=router.compliant[arcs],
         passes=p,
         converged=converged,
         within_limits=bool(totals["max_hs_m"] <= h_max_m and totals["max_wind_kn"] <= w_max_kn),

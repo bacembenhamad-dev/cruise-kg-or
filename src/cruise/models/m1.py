@@ -38,6 +38,7 @@ COLUMNS = [
     "Carburant (t)",
     "CO₂ (t)",
     "Coût carburant + ETS (€)",
+    "Pénalité confort (€)",
     "Zones traversées",
     "Passes",
     "Convergé",
@@ -56,6 +57,7 @@ def m1_table(
     `nm / Pub. 151` is the routed length over the published distance; `Arrivée publiée (h)` is
     NaN when the leg has no published arrival; `Zones traversées` lists the regulatory zones the
     route crosses, the all-sea zone excepted; `Limites respectées` is `LegRoute.within_limits`.
+    The cost column is fuel plus ETS only: the comfort part of `cost_eur` has its own column.
     """
     pos = {pid: k for k, pid in enumerate(dm.ids)}
     rows = []
@@ -80,7 +82,8 @@ def m1_table(
                 r.nm_unknown,
                 r.fuel_t,
                 r.co2_t,
-                r.cost_eur,
+                r.cost_eur - r.comfort_eur,
+                r.comfort_eur,
                 ", ".join(crossed),
                 r.passes,
                 r.converged,
@@ -144,10 +147,13 @@ def leg_warnings(
     return lines
 
 
-def output_stem(scenario: str, h_max: float | None, egcs: str, egcs_default: str) -> str:
-    """`m1_<scenario>`, plus `_hmax<M>` when `--h-max` is given and `_<egcs>` when the scrubber
-    mode is not the config default, so variants of one scenario do not overwrite each other."""
-    stem = f"m1_{scenario}"
+def output_stem(
+    scenario: str, h_max: float | None, egcs: str, egcs_default: str, prefix: str = "m1"
+) -> str:
+    """`<prefix>_<scenario>` (prefix `m1` by default), plus `_hmax<M>` when `--h-max` is given and
+    `_<egcs>` when the scrubber mode is not the config default, so variants of one scenario do
+    not overwrite each other."""
+    stem = f"{prefix}_{scenario}"
     if h_max is not None:
         stem += f"_hmax{h_max:g}"
     if egcs != egcs_default:
@@ -191,7 +197,7 @@ def main(argv: list[str] | None = None) -> None:
     from cruise.kg.driver import get_driver
     from cruise.kg.queries import leg_ets_factors, routing_rules
     from cruise.models.arc_cost import cost_model
-    from cruise.models.legs import itinerary_legs
+    from cruise.models.legs import ets_by_leg, itinerary_legs
     from cruise.models.routing import LegRouter, route_itinerary, routing_context
     from cruise.viz.maps import hs_map, published_legs
     from cruise.weather.sampling import graph_weather
@@ -216,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
         rules = routing_rules(driver, cfg["ship"]["imo"])
     finally:
         driver.close()
-    ets = dict(zip(ets_df["seq"].astype(int), ets_df["ets_factor"].astype(float), strict=True))
+    ets = ets_by_leg(ets_df, legs)
     ctx = routing_context(rules, zones)
     router = LegRouter(graph, ctx)
     gw = graph_weather(graph, snaps[args.scenario], cfg["routing"]["weather_max_nm"])

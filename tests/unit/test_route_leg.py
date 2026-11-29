@@ -1,3 +1,4 @@
+import dataclasses
 from dataclasses import replace
 
 import numpy as np
@@ -5,7 +6,7 @@ import pytest
 
 from cruise.data.distances import load_distance_matrix
 from cruise.data.sea_graph import route_geometry
-from cruise.models.arc_cost import cost_model
+from cruise.models.arc_cost import cost_model, fuel_t
 from cruise.models.dijkstra import NoRoute
 from cruise.models.routing import LegRouter, RoutingContext, route_leg
 from cruise.weather.sampling import graph_weather
@@ -167,3 +168,24 @@ def test_snapshot_error_names_the_route_hour(cm):
     router, gw = _zigzag()
     with pytest.raises(SnapshotError, match=r"n0 -> n3 .*hour 24\.0\d"):
         route_leg(router, gw, cm, "n0", "n3", **{**KW, "v_kn": 10.0, "t_dep_h": 20.0})
+
+
+@pytest.mark.unit
+def test_route_arcs_add_up_to_the_route(router, calm_gw, cm):
+    r = route_leg(router, calm_gw, cm, "MRS", "BCN", **KW)
+    assert len(r.arc_nm) == len(r.arc_hs) == len(r.arc_compliant) == len(r.path) - 1
+    assert r.arc_nm.sum() == pytest.approx(r.nm)
+    assert fuel_t(cm, r.arc_nm, r.v_kn, r.arc_hs).sum() == pytest.approx(r.fuel_t)
+    assert r.arc_compliant.any()  # the Marseille access crosses FR_3NM
+    assert r.comfort_eur == 0.0
+
+
+@pytest.mark.unit
+def test_comfort_is_split_out_of_the_cost(router, cm, scen, sea_graph):
+    cm2 = dataclasses.replace(cm, lambda_comf_eur_per_h=1000.0)
+    rough = with_storm(scen["calm"], 40.0, 8.0, radius_nm=1e5, hs=4.0)  # all sea, under h_max
+    r = route_leg(router, graph_weather(sea_graph, rough, 40.0), cm2, "MRS", "BCN", **KW)
+    assert r.exposure_h > 0
+    assert r.comfort_eur == pytest.approx(1000.0 * r.exposure_h)
+    fuel_part = r.fuel_t * (cm2.fuel_eur_per_t + cm2.cf_fuel * cm2.eua_eur * KW["ets_factor"])
+    assert r.cost_eur - r.comfort_eur == pytest.approx(fuel_part)

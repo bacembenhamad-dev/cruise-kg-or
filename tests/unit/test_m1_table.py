@@ -73,3 +73,16 @@ def test_output_stem_carries_non_default_cap_and_scrubber():
     assert output_stem("calm", 4.2, "hybrid", "hybrid") == "m1_calm_hmax4.2"
     assert output_stem("calm", None, "open_loop", "hybrid") == "m1_calm_open_loop"
     assert output_stem("calm", 3.5, "open_loop", "hybrid") == "m1_calm_hmax3.5_open_loop"
+
+
+@pytest.mark.unit
+def test_comfort_penalty_has_its_own_column(table):
+    df, routes, _ = table
+    assert COLUMNS.index("Pénalité confort (€)") == COLUMNS.index("Coût carburant + ETS (€)") + 1
+    assert df["Coût carburant + ETS (€)"].tolist() == [r.cost_eur - r.comfort_eur for r in routes]
+    assert df["Pénalité confort (€)"].tolist() == [r.comfort_eur for r in routes]
+
+
+@pytest.mark.unit
+def test_output_stem_takes_a_prefix():
+    assert output_stem("calm", None, "hybrid", "hybrid", prefix="m2") == "m2_calm"

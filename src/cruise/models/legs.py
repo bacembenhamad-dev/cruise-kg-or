@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+import pandas as pd
+
 from cruise.data.distances import DistanceMatrix
 from cruise.data.fleet import PortCall
 from cruise.data.seed_files import SeedError
@@ -58,3 +60,25 @@ def itinerary_legs(calls: list[PortCall], dm: DistanceMatrix) -> list[LegSpec]:
         LegSpec(seq, a, b, dep, mean if v is None else v, arr, v is None)
         for seq, a, b, dep, arr, v in raw
     ]
+
+
+def ets_by_leg(ets: pd.DataFrame, legs: list[LegSpec]) -> dict[int, float]:
+    """ETS factor of each leg from the Q2 rows (`seq, dep, arr, ets_factor`).
+
+    Raises:
+        SeedError: naming `leg <seq>` when a leg has no row, a row has no leg, or a row's
+            (dep, arr) is not the leg's (a, b).
+    """
+    rows = {int(r.seq): r for r in ets.itertuples(index=False)}
+    by_seq = {leg.seq: leg for leg in legs}
+    for seq in sorted(by_seq.keys() - rows.keys()):
+        raise SeedError(f"leg {seq}: no ETS factor row in the knowledge graph")
+    for seq in sorted(rows.keys() - by_seq.keys()):
+        raise SeedError(f"leg {seq}: ETS factor row has no leg in the itinerary")
+    for seq, leg in by_seq.items():
+        r = rows[seq]
+        if (r.dep, r.arr) != (leg.a, leg.b):
+            raise SeedError(
+                f"leg {seq}: ETS row is {r.dep} -> {r.arr}, the itinerary leg is {leg.a} -> {leg.b}"
+            )
+    return {seq: float(rows[seq].ets_factor) for seq in by_seq}

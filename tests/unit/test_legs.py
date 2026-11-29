@@ -1,11 +1,12 @@
 from dataclasses import replace
 
+import pandas as pd
 import pytest
 
 from cruise.data.distances import load_distance_matrix
 from cruise.data.fleet import PortCall, load_itinerary
 from cruise.data.seed_files import SeedError
-from cruise.models.legs import itinerary_legs
+from cruise.models.legs import ets_by_leg, itinerary_legs
 from cruise.models.routing import route_itinerary, route_leg
 from cruise.weather.sampling import graph_weather
 from tests.constants import ETS_2026, LEGS
@@ -96,3 +97,36 @@ def test_replay_routes_have_weather_and_converged_ones_respect_the_limits(
         assert r.nm_unknown == 0
         assert r.converged
         assert r.max_hs_m <= 5.0 and r.max_wind_kn <= 45.0
+
+
+def _q2(rows):
+    return pd.DataFrame(rows, columns=["seq", "dep", "arr", "ets_factor"])
+
+
+def _rows():
+    return [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)]
+
+
+@pytest.mark.unit
+def test_ets_by_leg_maps_q2_rows_to_legs(published_legs):
+    assert ets_by_leg(_q2(_rows()), published_legs) == ETS_2026
+
+
+@pytest.mark.unit
+def test_ets_by_leg_rejects_a_row_on_other_ports(published_legs):
+    rows = _rows()
+    rows[1] = (2, "LGO", "BCN", 0.5)
+    with pytest.raises(SeedError, match="leg 2"):
+        ets_by_leg(_q2(rows), published_legs)
+
+
+@pytest.mark.unit
+def test_ets_by_leg_rejects_a_missing_leg(published_legs):
+    with pytest.raises(SeedError, match="leg 6"):
+        ets_by_leg(_q2(_rows()[:5]), published_legs)
+
+
+@pytest.mark.unit
+def test_ets_by_leg_rejects_an_extra_leg(published_legs):
+    with pytest.raises(SeedError, match="leg 7"):
+        ets_by_leg(_q2([*_rows(), (7, "BCN", "MRS", 1.0)]), published_legs)

@@ -102,3 +102,13 @@ def legs(sea_graph, zones):
     from tests.constants import LEGS
 
     return [route_geometry(sea_graph, a, b, avoid=zones["IT_MPA"])[1] for a, b in LEGS]
+
+
+@pytest.fixture(scope="session")
+def published_legs():
+    """The itinerary's legs as LegSpecs (published hours and implied speeds)."""
+    from cruise.data.distances import load_distance_matrix
+    from cruise.data.fleet import load_itinerary
+    from cruise.models.legs import itinerary_legs
+
+    return itinerary_legs(load_itinerary(), load_distance_matrix())
