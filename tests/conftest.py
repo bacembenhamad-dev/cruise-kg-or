@@ -152,3 +152,29 @@ def calm_problem(calm_inputs):
     from cruise.models.m2_lp import schedule_problem
 
     return schedule_problem(**calm_inputs)
+
+
+@pytest.fixture(scope="session")
+def calm_plan(router, calm_gw, cm, published_legs, params):
+    """The M1 <-> M2 fixed point of the real cruise in calm weather."""
+    from cruise.config import load_config
+    from cruise.data.distances import load_distance_matrix
+    from cruise.data.fleet import load_itinerary, load_ship
+    from cruise.models.economics import call_economics
+    from cruise.models.schedule import m2_settings, plan_cruise
+    from tests.constants import BERTH_2026, ETS_2026
+
+    settings = m2_settings(params, load_config(), load_ship())
+    stays = call_economics(cm, BERTH_2026, load_itinerary(), settings.p_hotel_mw)
+    return plan_cruise(
+        router,
+        calm_gw,
+        cm,
+        published_legs,
+        load_distance_matrix(),
+        ETS_2026,
+        stays,
+        settings,
+        h_max_m=5.0,
+        w_max_kn=45.0,
+    )

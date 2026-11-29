@@ -1,10 +1,26 @@
 """Settings of the M2 schedule problem, read from the seed parameters and conf/config.yaml."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+import numpy as np
+
+from cruise.data.distances import DistanceMatrix
 from cruise.data.fleet import Ship
 from cruise.data.seed_files import Param
+from cruise.models.arc_cost import CostModel
+from cruise.models.economics import CallEconomics, leg_economics
+from cruise.models.legs import LegSpec, published_times
+from cruise.models.m2_lp import (
+    Schedule,
+    ScheduleCost,
+    ScheduleProblem,
+    evaluate_schedule,
+    schedule_problem,
+    solve_schedule,
+)
+from cruise.models.routing import LegRoute, LegRouter, route_itinerary
+from cruise.weather.sampling import GraphWeather
 
 
 @dataclass(frozen=True)
@@ -50,3 +66,98 @@ def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
     if not (math.isfinite(s.tol_h) and s.tol_h > 0.0):
         raise ValueError(f"tol_h {s.tol_h} must be finite and > 0")
     return s
+
+
+@dataclass(frozen=True, eq=False)
+class CruisePlan:
+    """The M1 <-> M2 fixed point: routes and schedule of the last pass, and the published
+    baseline (pass 1: published departures, P4 speeds) on the same footing."""
+
+    legs: list[LegSpec]  # legs of the last pass (M2 departure hours and speeds)
+    routes: list[LegRoute]  # M1 routes of the last pass
+    problem: ScheduleProblem  # built on `routes`
+    schedule: Schedule  # M2 on `problem`
+    optimised: ScheduleCost  # evaluate_schedule(problem, schedule hours)
+    published_routes: list[LegRoute]
+    published_problem: ScheduleProblem
+    published: ScheduleCost  # evaluate_schedule(published_problem, published hours)
+    pub_dep_h: np.ndarray
+    pub_arr_h: np.ndarray
+    passes: int
+    converged: bool
+    max_shift_h: float  # largest |hour change| of the last pass
+
+
+def plan_cruise(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    legs: list[LegSpec],
+    dm: DistanceMatrix,
+    ets: dict[int, float],
+    stays: list[CallEconomics],
+    settings: M2Settings,
+    *,
+    h_max_m: float,
+    w_max_kn: float,
+    m1_passes: int = 3,
+) -> CruisePlan:
+    """Alternate M1 routing and M2 scheduling until the hours move less than `tol_h`.
+
+    The windows are always the published hours +- tolerance; only the routes (hence the leg
+    economics) change between passes. Stops after `settings.max_passes` passes otherwise, with
+    `converged` False.
+
+    Raises:
+        NoRoute, SnapshotError, ScheduleInfeasible: propagated from M1 and M2.
+    """
+    pub_dep, pub_arr = published_times(legs, dm)
+    prev = np.concatenate([pub_dep, pub_arr])
+    cur_legs = legs
+    first: tuple[list[LegRoute], ScheduleProblem, ScheduleCost] | None = None
+    for j in range(1, settings.max_passes + 1):
+        routes = route_itinerary(
+            router, gw, cm, cur_legs, ets, h_max_m=h_max_m, w_max_kn=w_max_kn, max_passes=m1_passes
+        )
+        econ = [
+            leg_economics(cm, r, leg.seq, ets[leg.seq], settings.p_hotel_mw)
+            for r, leg in zip(routes, cur_legs, strict=True)
+        ]
+        prob = schedule_problem(
+            econ,
+            stays,
+            pub_dep,
+            pub_arr,
+            eua_eur=cm.eua_eur,
+            window_tol_h=settings.window_tol_h,
+            v_min_kn=settings.v_min_kn,
+            v_max_kn=settings.v_max_kn,
+            tangents=settings.tangents,
+        )
+        sched = solve_schedule(prob)
+        cur = np.concatenate([sched.dep_h, sched.arr_h])
+        shift = float(np.max(np.abs(cur - prev)))
+        if first is None:
+            first = (routes, prob, evaluate_schedule(prob, dep_h=pub_dep, arr_h=pub_arr))
+        if shift < settings.tol_h or j == settings.max_passes:
+            break
+        cur_legs = [
+            replace(leg, t_dep_h=float(sched.dep_h[k]), v_kn=routes[k].nm / float(sched.sail_h[k]))
+            for k, leg in enumerate(cur_legs)
+        ]
+        prev = cur
+    return CruisePlan(
+        legs=cur_legs,
+        routes=routes,
+        problem=prob,
+        schedule=sched,
+        optimised=evaluate_schedule(prob, dep_h=sched.dep_h, arr_h=sched.arr_h),
+        published_routes=first[0],
+        published_problem=first[1],
+        published=first[2],
+        pub_dep_h=pub_dep,
+        pub_arr_h=pub_arr,
+        passes=j,
+        converged=shift < settings.tol_h,
+        max_shift_h=shift,
+    )
