@@ -178,3 +178,30 @@ def calm_plan(router, calm_gw, cm, published_legs, params):
         h_max_m=5.0,
         w_max_kn=45.0,
     )
+
+
+@pytest.fixture(scope="session")
+def mistral_42_plan(router, sea_graph, scen, cm, published_legs, params):
+    """The fixed point on the Mistral rejeu at H_max 4.2 m, where leg 1's route changes."""
+    from cruise.config import load_config
+    from cruise.data.distances import load_distance_matrix
+    from cruise.data.fleet import load_itinerary, load_ship
+    from cruise.models.economics import call_economics
+    from cruise.models.schedule import m2_settings, plan_cruise
+    from cruise.weather.sampling import graph_weather
+    from tests.constants import BERTH_2026, ETS_2026
+
+    settings = m2_settings(params, load_config(), load_ship())
+    stays = call_economics(cm, BERTH_2026, load_itinerary(), settings.p_hotel_mw)
+    return plan_cruise(
+        router,
+        graph_weather(sea_graph, scen["mistral_2025_03"], 40.0),
+        cm,
+        published_legs,
+        load_distance_matrix(),
+        ETS_2026,
+        stays,
+        settings,
+        h_max_m=4.2,
+        w_max_kn=45.0,
+    )

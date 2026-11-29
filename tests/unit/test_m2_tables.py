@@ -3,6 +3,7 @@ import math
 
 import pytest
 
+from cruise.models.m1 import _printable
 from cruise.models.m2 import (
     CALL_COLUMNS,
     HOUR_COLUMNS,
@@ -26,6 +27,32 @@ def test_m2_legs_table(calm_plan):
     assert list(df.columns) == LEG_COLUMNS and len(df) == 6
     assert df["Coût M2 (€)"].sum() == pytest.approx(calm_plan.optimised.leg_eur.sum())
     assert (df["Écart tangentes (%)"] >= -1e-9).all() and (df["Écart tangentes (%)"] < 1.0).all()
+
+
+@pytest.mark.unit
+def test_m2_legs_table_puts_each_route_with_its_own_columns(mistral_42_plan):
+    """R9: published speed, fuel and cost are on the pass-1 route, M2's on the last-pass route.
+
+    At 4.2 m on the Mistral rejeu leg 1's pass-1 route is longer than its last-pass route.
+    """
+    plan = mistral_42_plan
+    df = m2_legs_table(plan)
+    i = LEG_COLUMNS.index("nm publié")
+    assert LEG_COLUMNS[i : i + 2] == ["nm publié", "nm M2"] and "nm" not in LEG_COLUMNS
+    pub_nm = [leg.nm for leg in plan.published_problem.legs]
+    m2_nm = [leg.nm for leg in plan.problem.legs]
+    assert pub_nm[0] > m2_nm[0] + 1.0
+    assert df["nm publié"].tolist() == pytest.approx(pub_nm)
+    assert df["nm M2"].tolist() == pytest.approx(m2_nm)
+    pub_sail = df["Arrivée publiée (h)"] - df["Départ publié (h)"]
+    m2_sail = df["Arrivée M2 (h)"] - df["Départ M2 (h)"]
+    assert df["Vitesse publiée (kn)"].tolist() == pytest.approx(
+        (df["nm publié"] / pub_sail).tolist()
+    )
+    assert df["Vitesse M2 (kn)"].tolist() == pytest.approx((df["nm M2"] / m2_sail).tolist())
+    shown = _printable(df)
+    assert shown["nm publié"].tolist() == df["nm publié"].round(1).tolist()
+    assert shown["nm M2"].tolist() == df["nm M2"].round(1).tolist()
 
 
 @pytest.mark.unit

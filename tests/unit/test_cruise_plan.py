@@ -13,7 +13,7 @@ from cruise.weather.sampling import graph_weather
 from tests.constants import BERTH_2026, ETS_2026
 
 
-def _plan(router, gw, cm, published_legs, settings, h_max_m=5.0):
+def _plan(router, gw, cm, published_legs, settings):
     stays = call_economics(cm, BERTH_2026, load_itinerary(), settings.p_hotel_mw)
     return plan_cruise(
         router,
@@ -24,7 +24,7 @@ def _plan(router, gw, cm, published_legs, settings, h_max_m=5.0):
         ETS_2026,
         stays,
         settings,
-        h_max_m=h_max_m,
+        h_max_m=5.0,
         w_max_kn=45.0,
     )
 
@@ -54,14 +54,11 @@ def test_last_pass_routes_sail_the_m2_schedule(calm_plan):
 
 
 @pytest.mark.unit
-def test_converged_detour_plan_sails_the_m2_hours(
-    router, sea_graph, scen, cm, published_legs, params
-):
+def test_converged_detour_plan_sails_the_m2_hours(mistral_42_plan, params):
     """R8: Mistral rejeu at 4.2 m, where leg 1's route changes between passes. 'Converged'
     must mean M1 sailed M2's hours, ETA included, not only that M2's hours stopped moving."""
-    gw = graph_weather(sea_graph, scen["mistral_2025_03"], 40.0)
+    plan = mistral_42_plan
     settings = m2_settings(params, load_config(), load_ship())
-    plan = _plan(router, gw, cm, published_legs, settings, h_max_m=4.2)
     eta_gap = max(abs(r.eta_h - plan.schedule.arr_h[k]) for k, r in enumerate(plan.routes))
     assert plan.max_shift_h >= eta_gap
     if plan.converged:

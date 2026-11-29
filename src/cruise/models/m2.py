@@ -16,7 +16,8 @@ LEG_COLUMNS = [
     "Leg",
     "De",
     "À",
-    "nm",
+    "nm publié",
+    "nm M2",
     "Départ publié (h)",
     "Départ M2 (h)",
     "Arrivée publiée (h)",
@@ -88,17 +89,22 @@ def row_label(name: str, ports: list[str]) -> str:
 def m2_legs_table(plan: CruisePlan) -> pd.DataFrame:
     """One row per leg: published vs M2 hours, speed, fuel (propulsion + hotel at sea) and cost.
 
+    The published columns are on the pass-1 route ("nm publié"), the M2 columns on the last-pass
+    route ("nm M2"); the route can change between passes.
+
     "Écart tangentes (%)" = 100 (exact - y) / exact on the propulsion fuel.
     """
     pub, opt, sch = plan.published, plan.optimised, plan.schedule
     exact = opt.prop_fuel_t
     rows = []
-    for k, leg in enumerate(plan.problem.legs):
+    legs = zip(plan.problem.legs, plan.published_problem.legs, strict=True)
+    for k, (leg, pub_leg) in enumerate(legs):
         rows.append(
             [
                 leg.seq,
                 leg.a,
                 leg.b,
+                pub_leg.nm,
                 leg.nm,
                 plan.pub_dep_h[k],
                 sch.dep_h[k],

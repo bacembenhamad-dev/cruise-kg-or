@@ -162,10 +162,10 @@ def output_stem(
 
 
 def _printable(df: pd.DataFrame) -> pd.DataFrame:
-    """Display copy: nm to 1 decimal, other floats to 2."""
+    """Display copy: nm columns ("nm", "nm ...") to 1 decimal, other floats to 2."""
     out = df.copy()
     for col in out.select_dtypes("float").columns:
-        out[col] = out[col].round(1 if col == "nm" else 2)
+        out[col] = out[col].round(1 if col == "nm" or col.startswith("nm ") else 2)
     return out
 
 
