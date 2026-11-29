@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from cruise.data.distances import DistanceMatrix
@@ -82,3 +83,22 @@ def ets_by_leg(ets: pd.DataFrame, legs: list[LegSpec]) -> dict[int, float]:
                 f"leg {seq}: ETS row is {r.dep} -> {r.arr}, the itinerary leg is {leg.a} -> {leg.b}"
             )
     return {seq: float(rows[seq].ets_factor) for seq in by_seq}
+
+
+def published_times(legs: list[LegSpec], dm: DistanceMatrix) -> tuple[np.ndarray, np.ndarray]:
+    """Published (departure, arrival) hours of every leg, each of shape (m,).
+
+    A leg without a published arrival arrives at `t_dep_h` plus its Pub. 151 distance over `v_kn`.
+    """
+    pos = {pid: k for k, pid in enumerate(dm.ids)}
+    dep = np.array([leg.t_dep_h for leg in legs], dtype=float)
+    arr = np.array(
+        [
+            leg.arr_h
+            if leg.arr_h is not None
+            else leg.t_dep_h + float(dm.nm[pos[leg.a], pos[leg.b]]) / leg.v_kn
+            for leg in legs
+        ],
+        dtype=float,
+    )
+    return dep, arr

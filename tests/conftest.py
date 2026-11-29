@@ -112,3 +112,43 @@ def published_legs():
     from cruise.models.legs import itinerary_legs
 
     return itinerary_legs(load_itinerary(), load_distance_matrix())
+
+
+@pytest.fixture(scope="session")
+def calm_inputs(router, calm_gw, cm, published_legs):
+    """Keyword dict of `schedule_problem` for the real cruise in calm weather."""
+    from cruise.data.distances import load_distance_matrix
+    from cruise.data.fleet import load_itinerary
+    from cruise.models.economics import call_economics, leg_economics
+    from cruise.models.legs import published_times
+    from cruise.models.routing import route_itinerary
+    from tests.constants import BERTH_2026, ETS_2026
+
+    routes = route_itinerary(
+        router, calm_gw, cm, published_legs, ETS_2026, h_max_m=5.0, w_max_kn=45.0
+    )
+    legs = [
+        leg_economics(cm, r, leg.seq, ETS_2026[leg.seq], 12.0)
+        for r, leg in zip(routes, published_legs, strict=True)
+    ]
+    stays = call_economics(cm, BERTH_2026, load_itinerary(), 12.0)
+    dep, arr = published_times(published_legs, load_distance_matrix())
+    return {
+        "legs": legs,
+        "stays": stays,
+        "pub_dep_h": dep,
+        "pub_arr_h": arr,
+        "eua_eur": cm.eua_eur,
+        "window_tol_h": 1.0,
+        "v_min_kn": 10.0,
+        "v_max_kn": 21.8,
+        "tangents": 12,
+    }
+
+
+@pytest.fixture(scope="session")
+def calm_problem(calm_inputs):
+    """The M2-PL problem of the real cruise in calm weather."""
+    from cruise.models.m2_lp import schedule_problem
+
+    return schedule_problem(**calm_inputs)

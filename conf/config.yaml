@@ -51,3 +51,9 @@ routing:
   egcs_mode: hybrid    # scrubber type not public (spec §14); closed-loop cost not modelled (assumed)
   max_passes: 3        # fixed-point passes per leg (spec §3)
   weather_max_nm: 40   # a node takes the nearest weather point within this (measured max 31.5 nm)
+
+schedule:
+  tangents: 12            # spec §4 M2-PL, J = 12
+  max_passes: 3           # M1 <-> M2 fixed point (spec §3)
+  tol_h: 0.25             # stop when no hour moves by 15 min or more (spec §3)
+  shore_power_ports: []   # shore power at these berths in July 2026 not verified (assumed none)
