@@ -71,6 +71,65 @@ def test_m2_names_every_row(cm):
     assert all(np.isfinite(v) for v in s.marginals.values())
 
 
+def _grid(prob, k):
+    """The J geometric tangent points of leg k (1-based) of `prob`."""
+    leg = prob.legs[k - 1]
+    return tangent_points(leg.nm / prob.v_max_kn[k - 1], leg.nm / prob.v_min_kn, prob.tangents)
+
+
+@pytest.mark.unit
+def test_unrefined_problem_solves_the_spec_lp_once(cm):
+    prob = toy_problem(cm, NMS3, ETS3, THREE)
+    assert prob.refine is False
+    s = solve_schedule(prob)
+    assert s.solves == 1 and len(s.taus) == 3
+    for k, taus in enumerate(s.taus, start=1):
+        np.testing.assert_array_equal(taus, _grid(prob, k))
+
+
+@pytest.mark.unit
+def test_refined_tangent_rows_continue_the_grid_numbering(cm):
+    """R7: the J grid stays the base; each added point is a tan_k_j row with j > J."""
+    prob = toy_problem(cm, NMS3, ETS3, THREE, refine=True)
+    s = solve_schedule(prob)
+    assert 1 < s.solves <= 31
+    for k, taus in enumerate(s.taus, start=1):
+        np.testing.assert_array_equal(taus[:12], _grid(prob, k))
+        names = [n for n in s.marginals if n.startswith(f"tan_{k}_")]
+        assert names == [f"tan_{k}_{j}" for j in range(1, len(taus) + 1)]
+        assert np.min(np.abs(taus - s.sail_h[k - 1])) < 1e-6  # the optimum sits on a tangent
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "case",
+    [
+        ((189.0, 487.0, 188.0), THREE, 1.0),
+        ((150.0, 560.0, 188.0), THREE, 1.0),
+        ((200.0, 200.0), TWO, 5.0),
+        ((250.0, 300.0), TWO, 5.0),
+    ],
+)
+def test_refined_lp_meets_the_exact_cost(cm, case):
+    nms, pub, tol = case
+    prob = toy_problem(cm, nms, ETS3[: len(nms)], pub, tol=tol, refine=True)
+    s = solve_schedule(prob)
+    c = evaluate_schedule(prob, dep_h=s.dep_h, arr_h=s.arr_h)
+    assert -1e-9 <= (c.total_eur - s.objective_eur) / c.total_eur < 1e-4
+
+
+@pytest.mark.unit
+def test_given_tangents_are_used_as_they_are(cm):
+    prob = toy_problem(cm, NMS3, ETS3, THREE, refine=True)
+    s = solve_schedule(prob)
+    again = solve_schedule(prob, taus=s.taus)
+    assert again.solves == 1
+    assert all(np.array_equal(a, b) for a, b in zip(again.taus, s.taus, strict=True))
+    assert again.objective_eur == pytest.approx(s.objective_eur, abs=1e-6)
+    with pytest.raises(ValueError):
+        solve_schedule(prob, taus=s.taus[:2])
+
+
 @pytest.mark.unit
 def test_point_windows_reproduce_the_published_schedule(cm):
     s = solve_schedule(toy_problem(cm, NMS3, ETS3, THREE, tol=0.0))

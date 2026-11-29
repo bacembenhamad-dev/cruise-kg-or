@@ -5,6 +5,9 @@ propulsion fuel f_k(t) = F_k·(d_k/t)^(n-1) is replaced by y_k held above J tang
 geometric points of [d_k/v_max, d_k/v_min]; the hotel load burns at sea (per t_k) and at berth
 (per D_i - A_i). Row names key the HiGHS marginals, the derivative of the objective with respect
 to each right-hand side. KPIs are always computed on the exact f_k (:func:`evaluate_schedule`).
+
+With `refine`, a tangent is added at each leg's optimal sailing time and the LP re-solved until
+those times stop moving, so the LP slope of f_k at the optimum, hence every dual, is exact.
 """
 
 import time
@@ -16,6 +19,9 @@ from scipy.optimize import linprog
 from cruise.models.economics import CallEconomics, FuelMix, LegEconomics
 
 _EPS_H = 1e-9  # slack of the per-leg pre-check, far below HiGHS's feasibility tolerance
+_REFINE_ROUNDS = 30  # cap on the re-solves of the refinement; the last solve is kept
+_REFINE_TOL_H = 1e-6  # refinement stops when no sailing time moves by this much
+_SAME_POINT_H = 1e-9  # a sailing time this close to a tangent point adds no tangent
 
 
 class ScheduleInfeasible(Exception):
@@ -38,7 +44,9 @@ class ScheduleProblem:
     """M2-PL inputs for m legs and m-1 stays: leg k = legs[k-1], call i = stays[i-1].
 
     Hours count from T0. Windows bound A_1..A_{m-1} and D_1..D_{m-1}; D_0 = dep0_h and
-    A_m = t_end_h. Validated on construction and on every `dataclasses.replace`.
+    A_m = t_end_h. `refine` adds tangents at the optimum (:func:`solve_schedule`); False is the
+    spec LP on the J-point grid alone. Validated on construction and on every
+    `dataclasses.replace`.
     """
 
     legs: tuple[LegEconomics, ...]
@@ -55,6 +63,7 @@ class ScheduleProblem:
     v_max_kn: np.ndarray  # (m,)
     tangents: int
     shore_value_eur_per_h: np.ndarray  # (m-1,) w_i
+    refine: bool = False
 
     def __post_init__(self) -> None:
         legs, stays = tuple(self.legs), tuple(self.stays)
@@ -86,11 +95,17 @@ class ScheduleProblem:
             raise ValueError("every window needs lo <= hi")
         if not all(np.isfinite(leg.nm) and leg.nm > 0.0 for leg in legs):
             raise ValueError("every leg needs a finite length > 0 nm")
+        if not isinstance(self.refine, bool | np.bool_):
+            raise ValueError(f"refine must be a bool, got {self.refine!r}")
 
 
 @dataclass(frozen=True, eq=False)
 class Schedule:
-    """HiGHS optimum: the hours, the LP fuel y_k and every row's marginal by name."""
+    """HiGHS optimum: the hours, the LP fuel y_k and every row's marginal by name.
+
+    `taus[k-1]` are the tangent points of leg k, row tan_k_j at taus[k-1][j-1]: the J grid,
+    then the points the refinement added, in order. `solves` counts the LPs solved for it.
+    """
 
     dep_h: np.ndarray  # (m,) D_0..D_{m-1}
     arr_h: np.ndarray  # (m,) A_1..A_m
@@ -99,7 +114,9 @@ class Schedule:
     fuel_lp_t: np.ndarray  # (m,) y_k
     objective_eur: float
     marginals: dict[str, float]  # every row name -> HiGHS marginal
-    solve_s: float
+    solve_s: float  # HiGHS time, summed over the solves
+    taus: tuple[np.ndarray, ...]
+    solves: int
 
 
 @dataclass(frozen=True, eq=False)
@@ -157,11 +174,13 @@ def schedule_problem(
     v_min_kn: float,
     v_max_kn: float,
     tangents: int = 12,
+    refine: bool = False,
 ) -> ScheduleProblem:
     """M2-PL problem around a published timetable (pub_dep_h, pub_arr_h of shape (m,)).
 
     Calls 1..m-1 get the published hours ± `window_tol_h`, the published stay as minimum stay
-    and w = 0; D_0 and A_m are the published first departure and last arrival.
+    and w = 0; D_0 and A_m are the published first departure and last arrival. `refine` adds
+    tangents at the optimum on top of the `tangents` grid (:func:`solve_schedule`).
 
     Raises:
         ValueError: on a negative or non-finite tolerance, timetables whose lengths differ from
@@ -189,6 +208,7 @@ def schedule_problem(
         v_max_kn=np.full(m, v_max_kn, dtype=float),
         tangents=tangents,
         shore_value_eur_per_h=np.zeros(m - 1),
+        refine=refine,
     )
 
 
@@ -199,6 +219,34 @@ def tangent_points(t_lo: float, t_hi: float, j: int) -> np.ndarray:
     if not 0.0 < t_lo < t_hi:
         raise ValueError(f"need 0 < t_lo < t_hi, got {t_lo} and {t_hi}")
     return np.geomspace(t_lo, t_hi, int(j))
+
+
+def _grid(prob: ScheduleProblem) -> tuple[np.ndarray, ...]:
+    """The `tangents` geometric points of each leg on [d_k/v_max, d_k/v_min]."""
+    return tuple(
+        tangent_points(leg.nm / prob.v_max_kn[k], leg.nm / prob.v_min_kn, prob.tangents)
+        for k, leg in enumerate(prob.legs)
+    )
+
+
+def _checked_taus(prob: ScheduleProblem, taus) -> tuple[np.ndarray, ...]:
+    """Float copies of one 1-D array of finite points > 0 per leg; ValueError otherwise."""
+    out = tuple(np.array(t, dtype=float) for t in taus)
+    if len(out) != len(prob.legs):
+        raise ValueError(
+            f"{len(prob.legs)} legs need {len(prob.legs)} tangent sets, got {len(out)}"
+        )
+    for k, t in enumerate(out, start=1):
+        if t.ndim != 1 or t.size < 1 or not np.all(np.isfinite(t) & (t > 0.0)):
+            raise ValueError(f"leg {k} needs finite tangent points > 0, got {t}")
+    return out
+
+
+def _with_point(taus: np.ndarray, t: float) -> np.ndarray:
+    """`taus` with `t` appended, unless a point already lies within _SAME_POINT_H of it."""
+    if np.min(np.abs(taus - t)) <= _SAME_POINT_H:
+        return taus
+    return np.append(taus, t)
 
 
 def _check_legs(prob: ScheduleProblem) -> None:
@@ -254,8 +302,9 @@ def _columns(m: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     return d_ix, a_ix, t_ix, y_ix
 
 
-def _lp(prob: ScheduleProblem) -> tuple[np.ndarray, _Rows, _Rows]:
-    """Cost vector, equality rows and <= rows of the M2-PL LP of `prob`."""
+def _lp(prob: ScheduleProblem, taus: tuple[np.ndarray, ...]) -> tuple[np.ndarray, _Rows, _Rows]:
+    """Cost vector, equality rows and <= rows of the M2-PL LP of `prob`, with the tangents of
+    leg k at taus[k-1]."""
     m = len(prob.legs)
     d_ix, a_ix, t_ix, y_ix = _columns(m)
     eq, ub = _Rows(4 * m), _Rows(4 * m)
@@ -265,11 +314,10 @@ def _lp(prob: ScheduleProblem) -> tuple[np.ndarray, _Rows, _Rows]:
         eq.add(f"leg_{k}", {a_ix[k - 1]: 1.0, d_ix[k - 1]: -1.0, t_ix[k - 1]: -1.0}, 0.0)
     eq.add("t_end", {a_ix[m - 1]: 1.0}, prob.t_end_h)
 
-    for k, leg in enumerate(prob.legs, start=1):
-        taus = tangent_points(leg.nm / prob.v_max_kn[k - 1], leg.nm / prob.v_min_kn, prob.tangents)
-        f = leg.prop_fuel_t(taus)
-        df = -(leg.n_exp - 1.0) * f / taus
-        for j, (tau, fj, dfj) in enumerate(zip(taus, f, df), start=1):
+    for k, (leg, tk) in enumerate(zip(prob.legs, taus, strict=True), start=1):
+        f = leg.prop_fuel_t(tk)
+        df = -(leg.n_exp - 1.0) * f / tk
+        for j, (tau, fj, dfj) in enumerate(zip(tk, f, df, strict=True), start=1):
             ub.add(f"tan_{k}_{j}", {t_ix[k - 1]: dfj, y_ix[k - 1]: -1.0}, dfj * tau - fj)
     for k, leg in enumerate(prob.legs, start=1):
         ub.add(f"vmax_{k}", {t_ix[k - 1]: -1.0}, -leg.nm / prob.v_max_kn[k - 1])
@@ -300,23 +348,50 @@ def _lp(prob: ScheduleProblem) -> tuple[np.ndarray, _Rows, _Rows]:
     return c, eq, ub
 
 
-def solve_schedule(prob: ScheduleProblem) -> Schedule:
+def solve_schedule(prob: ScheduleProblem, taus: tuple[np.ndarray, ...] | None = None) -> Schedule:
     """Cheapest schedule of `prob` on the tangent fuel curve (spec §4 M2-PL), by HiGHS.
+
+    The tangents are the `prob.tangents` grid of each leg. With `prob.refine`, a tangent is
+    then added at each leg's optimal sailing time t_k* (unless one lies within 1e-9 h) and the
+    LP re-solved, until no t_k* moves by 1e-6 h or after 30 re-solves (the last one is kept).
+    Given `taus` (one array of points per leg, as `Schedule.taus`), the LP uses exactly those,
+    solved once.
 
     Raises:
         ScheduleInfeasible: when a leg cannot meet its own bounds (named with its hours), or
             HiGHS proves the LP infeasible.
         RuntimeError: on any other HiGHS failure.
+        ValueError: when `taus` does not hold one set of finite points > 0 per leg.
     """
     _check_legs(prob)
-    return _solve(prob, {})
+    if taus is not None:
+        return _solve(prob, {}, _checked_taus(prob, taus))
+    taus = _grid(prob)
+    sched = _solve(prob, {}, taus)
+    if not prob.refine:
+        return sched
+    solves, solve_s = 1, sched.solve_s
+    while solves <= _REFINE_ROUNDS:
+        added = tuple(_with_point(tk, t) for tk, t in zip(taus, sched.sail_h, strict=True))
+        if all(len(a) == len(tk) for a, tk in zip(added, taus, strict=True)):
+            break
+        nxt = _solve(prob, {}, added)
+        solves, solve_s = solves + 1, solve_s + nxt.solve_s
+        moved = float(np.max(np.abs(nxt.sail_h - sched.sail_h)))
+        taus, sched = added, nxt
+        if moved < _REFINE_TOL_H:
+            break
+    return replace(sched, solves=solves, solve_s=solve_s)
 
 
-def _solve(prob: ScheduleProblem, rhs_shift: dict[str, float]) -> Schedule:
-    """HiGHS optimum of the LP of `prob` with rhs_shift[name] added to the rhs b of row `name`."""
+def _solve(
+    prob: ScheduleProblem, rhs_shift: dict[str, float], taus: tuple[np.ndarray, ...]
+) -> Schedule:
+    """HiGHS optimum of the LP of `prob` on the tangents `taus`, with rhs_shift[name] added to
+    the rhs b of row `name`."""
     m = len(prob.legs)
     d_ix, a_ix, t_ix, y_ix = _columns(m)
-    c, eq, ub = _lp(prob)
+    c, eq, ub = _lp(prob, taus)
     unknown = set(rhs_shift) - set(eq.names) - set(ub.names)
     if unknown:
         raise KeyError(f"no LP row named {sorted(unknown)}")
@@ -342,6 +417,8 @@ def _solve(prob: ScheduleProblem, rhs_shift: dict[str, float]) -> Schedule:
         objective_eur=float(res.fun),
         marginals={n: float(v) for n, v in zip(eq.names + ub.names, marginals)},
         solve_s=solve_s,
+        taus=taus,
+        solves=1,
     )
 
 
@@ -411,20 +488,25 @@ def _check_delta(delta_h: float) -> None:
         raise ValueError(f"delta_h must be finite and > 0, got {delta_h}")
 
 
-def _cost_eur(prob: ScheduleProblem, rhs_shift: dict[str, float]) -> float:
-    """LP objective of `prob` with rhs_shift on its named rows; NaN when that LP is infeasible."""
+def _cost_eur(
+    prob: ScheduleProblem, rhs_shift: dict[str, float], taus: tuple[np.ndarray, ...]
+) -> float:
+    """LP objective of `prob` on the tangents `taus` with rhs_shift on its named rows; NaN when
+    that LP is infeasible."""
     try:
         _check_legs(prob)
-        return _solve(prob, rhs_shift).objective_eur
+        return _solve(prob, rhs_shift, taus).objective_eur
     except ScheduleInfeasible:
         return float("nan")
 
 
-def _stay_cost_eur(prob: ScheduleProblem, i: int, shift_h: float) -> float:
+def _stay_cost_eur(
+    prob: ScheduleProblem, i: int, shift_h: float, taus: tuple[np.ndarray, ...]
+) -> float:
     """LP objective with the minimum stay at call i moved by `shift_h`, NaN when infeasible."""
     min_stay = prob.min_stay_h.copy()
     min_stay[i - 1] += shift_h
-    return _cost_eur(replace(prob, min_stay_h=min_stay), {})
+    return _cost_eur(replace(prob, min_stay_h=min_stay), {}, taus)
 
 
 def value_of_hour(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3) -> list[HourValue]:
@@ -433,7 +515,8 @@ def value_of_hour(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3)
     `sched` is the optimum of `prob`. Each row carries the HiGHS dual (−marginal) and the two
     one-sided differences from re-solves with min_stay_h[i-1] or t_end_h moved by ±delta_h; the
     signs are in :class:`HourValue`. At a degenerate vertex the dual is one subgradient: it
-    still lies between plus and minus, which then differ.
+    still lies between plus and minus, which then differ. Every re-solve uses the tangents of
+    `sched` (`sched.taus`, never refined again), so the bracket is exact LP theory.
 
     Raises:
         ValueError: unless delta_h is finite and > 0.
@@ -442,10 +525,10 @@ def value_of_hour(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3)
     cost, d = sched.objective_eur, delta_h
     values = []
     for i in range(1, len(prob.legs)):
-        up, down = (_stay_cost_eur(prob, i, s) for s in (d, -d))
+        up, down = (_stay_cost_eur(prob, i, s, sched.taus) for s in (d, -d))
         row = f"stay_{i}"
         values.append(HourValue(row, -sched.marginals[row], (up - cost) / d, (cost - down) / d))
-    up, down = (_cost_eur(replace(prob, t_end_h=prob.t_end_h + s), {}) for s in (d, -d))
+    up, down = (_cost_eur(replace(prob, t_end_h=prob.t_end_h + s), {}, sched.taus) for s in (d, -d))
     values.append(HourValue("t_end", -sched.marginals["t_end"], (cost - up) / d, (down - cost) / d))
     return values
 
@@ -461,6 +544,7 @@ def active_duals(
     tightened. Each row is re-solved with its rhs b shifted by ±delta_h, so plus and minus are
     the one-sided derivatives of the objective with respect to b, in EUR saved per hour of
     relaxation (signs in :class:`HourValue`); minus is NaN where the tightened LP is infeasible.
+    Every re-solve uses the tangents of `sched` (`sched.taus`).
 
     Raises:
         ValueError: unless tol >= 0 and delta_h is finite and > 0.
@@ -468,13 +552,13 @@ def active_duals(
     _check_delta(delta_h)
     if not tol >= 0.0:
         raise ValueError(f"tol must be >= 0, got {tol}")
-    _, _, ub = _lp(prob)
+    _, _, ub = _lp(prob, sched.taus)
     a_ub, b_ub = ub.matrix({})
     x = np.concatenate([sched.dep_h, sched.arr_h, sched.sail_h, sched.fuel_lp_t])
     cost, d = sched.objective_eur, delta_h
     rows = []
     for name, b, slack in zip(ub.names, b_ub, b_ub - a_ub @ x, strict=True):
         if name.startswith(_ACTIVE_FAMILIES) and abs(slack) <= tol * max(1.0, abs(b)):
-            up, down = (_cost_eur(prob, {name: s}) for s in (d, -d))
+            up, down = (_cost_eur(prob, {name: s}, sched.taus) for s in (d, -d))
             rows.append(HourValue(name, -sched.marginals[name], (cost - up) / d, (down - cost) / d))
     return rows

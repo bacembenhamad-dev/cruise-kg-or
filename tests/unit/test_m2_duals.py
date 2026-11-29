@@ -223,6 +223,69 @@ def test_relaxed_speed_limit_saves_money(cm, case):
         assert between_one_sided(r)
 
 
+def _refined(cm, case):
+    nms, ets, pub, tol, _ = CASES[case]
+    prob = toy_problem(cm, nms, ets, pub, tol=tol, refine=True)
+    return prob, solve_schedule(prob)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", ["two_tol5", "three_early"])
+def test_refined_duals_match_a_fine_grid(cm, case):
+    """R7: J = 12 plus a tangent at each optimum gives the stay and t_end duals of J = 400.
+
+    At J = 12 the LP slope of f_k is the slope of the nearest tangent, off to first order.
+    """
+    prob, s = _refined(cm, case)
+    nms, ets, pub, tol, _ = CASES[case]
+    fine = toy_problem(cm, nms, ets, pub, tol=tol, tangents=400)
+    pairs = zip(value_of_hour(prob, s), value_of_hour(fine, solve_schedule(fine)), strict=True)
+    for r, f in pairs:
+        assert r.row == f.row
+        for got, want in (
+            (r.dual_eur_per_h, f.dual_eur_per_h),
+            (r.plus_eur_per_h, f.plus_eur_per_h),
+            (r.minus_eur_per_h, f.minus_eur_per_h),
+        ):
+            assert got == pytest.approx(want, rel=0.01, abs=1e-6), (r, f)
+
+
+def _hour_bracketed(hv) -> bool:
+    """Dual between the one-sided slopes; a stay whose longer minimum is infeasible (plus NaN,
+    as at tol 0 where every hour is pinned) needs the dual at or above the shorter-stay slope,
+    the LP cost being convex in the minimum stay."""
+    if hv.row.startswith("stay_") and math.isnan(hv.plus_eur_per_h):
+        lo = hv.minus_eur_per_h
+        return hv.dual_eur_per_h >= lo - 0.02 * abs(lo) - 1e-6
+    return between_one_sided(hv)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", CASES)
+def test_refined_duals_lie_between_one_sided_differences(cm, case):
+    prob, s = _refined(cm, case)
+    assert all(_hour_bracketed(v) for v in value_of_hour(prob, s))
+    assert all(_bracketed(r) for r in active_duals(prob, s))
+
+
+@pytest.mark.unit
+def test_refined_resolves_reuse_the_base_tangents(cm):
+    """R7: a ±δ re-solve keeps the refined tangent set, so the LP value stays one convex
+    piecewise-linear function of the rhs and the dual lies between its one-sided slopes."""
+    prob, s = _refined(cm, "three_tol1")
+    d = 1e-3
+    *_, t_end = value_of_hour(prob, s, delta_h=d)
+    up = solve_schedule(dataclasses.replace(prob, t_end_h=prob.t_end_h + d), taus=s.taus)
+    assert t_end.plus_eur_per_h == pytest.approx((s.objective_eur - up.objective_eur) / d, abs=1e-6)
+    row = {r.row: r for r in active_duals(prob, s, delta_h=d)}["arr_hi_1"]
+    hours = prob.arr_hi_h.copy()
+    hours[0] += d
+    relaxed = solve_schedule(dataclasses.replace(prob, arr_hi_h=hours), taus=s.taus)
+    assert row.plus_eur_per_h == pytest.approx(
+        (s.objective_eur - relaxed.objective_eur) / d, abs=1e-6
+    )
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("delta", [0.0, -1e-3, float("nan")])
 def test_bad_delta_is_rejected(cm, delta):

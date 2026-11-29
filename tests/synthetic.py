@@ -109,7 +109,7 @@ def between_one_sided(hv, slack=0.02, eps=1e-6):
     return lo - slack * abs(lo) - eps <= hv.dual_eur_per_h <= hi + slack * abs(hi) + eps
 
 
-def toy_problem(cm, nms, ets, pub, tol=1.0, tangents=12) -> ScheduleProblem:
+def toy_problem(cm, nms, ets, pub, tol=1.0, tangents=12, refine=False) -> ScheduleProblem:
     """Calm toy cruise: one leg per nm and ETS share, timetable `pub` (TWO or THREE) ± tol."""
     legs = [calm_leg(cm, k, nm, e) for k, (nm, e) in enumerate(zip(nms, ets), start=1)]
     stays = [calm_stay(cm, i) for i in range(1, len(nms))]
@@ -122,4 +122,5 @@ def toy_problem(cm, nms, ets, pub, tol=1.0, tangents=12) -> ScheduleProblem:
         v_min_kn=10.0,
         v_max_kn=21.8,
         tangents=tangents,
+        refine=refine,
     )

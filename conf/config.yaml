@@ -54,6 +54,7 @@ routing:
 
 schedule:
   tangents: 12            # spec §4 M2-PL, J = 12
+  refine_tangents: true   # tangent added at the optimum until it stops moving; the J = 12 grid stays the base
   max_passes: 3           # M1 <-> M2 fixed point (spec §3)
   tol_h: 0.25             # stop when no hour moves by 15 min or more (spec §3)
   shore_power_ports: []   # shore power at these berths in July 2026 not verified (assumed none)

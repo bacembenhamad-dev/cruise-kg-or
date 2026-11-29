@@ -33,6 +33,7 @@ def test_m2_settings_from_seed(params):
     s = m2_settings(params, load_config(), load_ship())
     assert (s.window_tol_h, s.v_min_kn, s.v_max_kn, s.p_hotel_mw) == (1.0, 10.0, 21.8, 12.0)
     assert (s.tangents, s.max_passes, s.tol_h, s.shore_power_ports) == (12, 3, 0.25, ())
+    assert s.refine_tangents is True
 
 
 @pytest.mark.unit
@@ -41,9 +42,29 @@ def test_m2_settings_rejects_bad_values(params):
     with pytest.raises(ValueError):
         m2_settings(bad, load_config(), load_ship())
     cfg = load_config()
-    cfg = {**cfg, "schedule": {**cfg["schedule"], "tangents": 1}}
-    with pytest.raises(ValueError):
-        m2_settings(params, cfg, load_ship())
+    for key, value in (("tangents", 1), ("refine_tangents", "yes")):
+        bad_cfg = {**cfg, "schedule": {**cfg["schedule"], key: value}}
+        with pytest.raises(ValueError):
+            m2_settings(params, bad_cfg, load_ship())
+
+
+@pytest.mark.unit
+def test_unrefined_cruise_keeps_the_j12_lp(calm_problem):
+    """refine=False is the spec LP: the t_end dual printed at J = 12 by commit 079cee2."""
+    assert calm_problem.refine is False
+    sched = solve_schedule(calm_problem)
+    assert sched.solves == 1
+    (t_end,) = [v for v in value_of_hour(calm_problem, sched) if v.row == "t_end"]
+    assert t_end.dual_eur_per_h == pytest.approx(2483.29, abs=0.005)
+
+
+@pytest.mark.unit
+def test_refined_cruise_lp_meets_the_exact_cost(calm_inputs):
+    prob = schedule_problem(**calm_inputs, refine=True)
+    sched = solve_schedule(prob)
+    exact = evaluate_schedule(prob, dep_h=sched.dep_h, arr_h=sched.arr_h).total_eur
+    assert 0.0 <= (exact - sched.objective_eur) / exact < 1e-5
+    assert all(between_one_sided(hv) for hv in value_of_hour(prob, sched))
 
 
 @pytest.mark.unit

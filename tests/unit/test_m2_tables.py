@@ -95,6 +95,30 @@ def test_m2_header_and_warnings(calm_plan, scen, router, params):
 
 
 @pytest.mark.unit
+def test_header_names_the_tangent_refinement(calm_plan, scen, router, params):
+    from cruise.config import load_config
+    from cruise.data.fleet import load_ship
+    from cruise.models.schedule import m2_settings
+
+    settings = m2_settings(params, load_config(), load_ship())
+    assert calm_plan.problem.refine and calm_plan.schedule.solves > 1
+
+    def lines(plan):
+        return m2_header(plan, scen["calm"], settings, "hybrid", 5.0, 45.0, router.ctx)
+
+    refined = (
+        f"12 tangentes + raffinement au point optimal ({calm_plan.schedule.solves} résolutions)"
+    )
+    assert any(refined in ln for ln in lines(calm_plan))
+    assert "Écart PL / coût exact : 0.00%" in lines(calm_plan)
+    plain = dataclasses.replace(
+        calm_plan, problem=dataclasses.replace(calm_plan.problem, refine=False)
+    )
+    assert any("; 12 tangentes ; hôtel 12 MW" in ln for ln in lines(plain))
+    assert not any("raffinement" in ln for ln in lines(plain))
+
+
+@pytest.mark.unit
 def test_header_lp_gap_is_signed_and_nonnegative(calm_plan, scen, router, params):
     from cruise.config import load_config
     from cruise.data.fleet import load_ship

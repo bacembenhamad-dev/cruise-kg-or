@@ -190,9 +190,12 @@ def m2_header(
             "(vitesse moyenne des autres trajets, supposé)"
         )
     shore = ", ".join(settings.shore_power_ports) or "aucun"
+    tangents = f"{settings.tangents} tangentes"
+    if prob.refine:
+        tangents += f" + raffinement au point optimal ({plan.schedule.solves} résolutions)"
     lines.append(
-        f"Vitesses {settings.v_min_kn:g}–{settings.v_max_kn:g} kn ; {settings.tangents} "
-        f"tangentes ; hôtel {settings.p_hotel_mw:g} MW ; courant de quai : {shore}"
+        f"Vitesses {settings.v_min_kn:g}–{settings.v_max_kn:g} kn ; {tangents} ; "
+        f"hôtel {settings.p_hotel_mw:g} MW ; courant de quai : {shore}"
     )
     state = "convergé" if plan.converged else "non convergé"
     lines.append(

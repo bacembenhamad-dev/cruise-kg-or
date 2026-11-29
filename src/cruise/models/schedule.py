@@ -32,6 +32,7 @@ class M2Settings:
     v_max_kn: float
     p_hotel_mw: float
     tangents: int
+    refine_tangents: bool  # tangent added at the optimum until it stops moving
     max_passes: int
     tol_h: float
     shore_power_ports: tuple[str, ...]
@@ -42,7 +43,7 @@ def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
 
     Raises:
         ValueError: unless the tolerance is finite and >= 0, 0 < v_min < v_max, tangents >= 2,
-            max_passes >= 1 and tol_h > 0.
+            refine_tangents is a bool, max_passes >= 1 and tol_h > 0.
     """
     sch = cfg["schedule"]
     s = M2Settings(
@@ -51,6 +52,7 @@ def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
         v_max_kn=float(ship.v_service_kn),
         p_hotel_mw=float(params["p_hotel_mw"].value),
         tangents=int(sch["tangents"]),
+        refine_tangents=sch["refine_tangents"],
         max_passes=int(sch["max_passes"]),
         tol_h=float(sch["tol_h"]),
         shore_power_ports=tuple(sch.get("shore_power_ports") or ()),
@@ -61,6 +63,8 @@ def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
         raise ValueError(f"need 0 < v_min ({s.v_min_kn}) < v_max ({s.v_max_kn})")
     if s.tangents < 2:
         raise ValueError(f"tangents {s.tangents} must be >= 2")
+    if not isinstance(s.refine_tangents, bool):
+        raise ValueError(f"refine_tangents {s.refine_tangents!r} must be true or false")
     if s.max_passes < 1:
         raise ValueError(f"max_passes {s.max_passes} must be >= 1")
     if not (math.isfinite(s.tol_h) and s.tol_h > 0.0):
@@ -133,6 +137,7 @@ def plan_cruise(
             v_min_kn=settings.v_min_kn,
             v_max_kn=settings.v_max_kn,
             tangents=settings.tangents,
+            refine=settings.refine_tangents,
         )
         sched = solve_schedule(prob)
         cur = np.concatenate([sched.dep_h, sched.arr_h])
