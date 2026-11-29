@@ -213,3 +213,109 @@ def m2_warnings(plan: CruisePlan, h_max_m: float, w_max_kn: float) -> list[str]:
             f"(écart max {plan.max_shift_h:.2f} h) : routes et horaires peuvent différer"
         )
     return lines + leg_warnings(plan.legs, plan.routes, h_max_m, w_max_kn)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Plan the cruise on a scenario (M1 <-> M2 fixed point), print the header, the four tables
+    and the warnings, and write outputs/<stem>_{legs,calls,totals,duals}.csv.
+
+    Exits with status 1 when M1 finds no route for a leg or when no schedule respects the
+    windows; neither is a proof that the cruise is infeasible.
+    """
+    import sys
+    from pathlib import Path
+
+    from cruise.config import load_config
+    from cruise.data.distances import load_distance_matrix
+    from cruise.data.fleet import load_itinerary, load_ship
+    from cruise.data.sea_graph import load_sea_graph
+    from cruise.data.seed_files import load_parameters
+    from cruise.data.zones import load_land, regulatory_zones
+    from cruise.kg.driver import get_driver
+    from cruise.kg.queries import berth_rules, leg_ets_factors, routing_rules
+    from cruise.models.arc_cost import cost_model
+    from cruise.models.dijkstra import NoRoute
+    from cruise.models.economics import call_economics
+    from cruise.models.legs import ets_by_leg, itinerary_legs
+    from cruise.models.m1 import _parser, _printable, output_stem
+    from cruise.models.m2_lp import ScheduleInfeasible
+    from cruise.models.routing import LegRouter, routing_context
+    from cruise.models.schedule import m2_settings, plan_cruise
+    from cruise.weather.sampling import graph_weather
+    from cruise.weather.snapshot import load_scenarios
+
+    cfg = load_config()
+    params = load_parameters()
+    snaps = load_scenarios()
+    egcs_default = cfg["routing"]["egcs_mode"]
+    parser = _parser(sorted(snaps), params["h_safe_m"].value, egcs_default)
+    parser.prog = "python -m cruise.models.m2"
+    parser.description = "Horaire M2-PL : routes M1 et horaire optimal de la croisière."
+    args = parser.parse_args(argv)
+    h_max = params["h_safe_m"].value if args.h_max is None else args.h_max
+    w_max = params["w_safe_kn"].value
+
+    graph = load_sea_graph()
+    calls = load_itinerary()
+    dm = load_distance_matrix()
+    zones = regulatory_zones(Path("seed"), load_land(), tuple(cfg["sea_graph"]["bbox"]))
+    legs = itinerary_legs(calls, dm)
+    settings = m2_settings(params, cfg, load_ship())
+    driver = get_driver()
+    try:
+        ets_df = leg_ets_factors(driver, cfg["itinerary"]["id"], cfg["itinerary"]["year"])
+        rules = routing_rules(driver, cfg["ship"]["imo"])
+        berths = berth_rules(driver, cfg["itinerary"]["id"], cfg["itinerary"]["year"])
+    finally:
+        driver.close()
+    ets = ets_by_leg(ets_df, legs)
+    ctx = routing_context(rules, zones)
+    cm = cost_model(params, args.egcs)
+    stays = call_economics(cm, berths, calls, settings.p_hotel_mw, settings.shore_power_ports)
+    router = LegRouter(graph, ctx)
+    snap = snaps[args.scenario]
+    gw = graph_weather(graph, snap, cfg["routing"]["weather_max_nm"])
+    try:
+        plan = plan_cruise(
+            router,
+            gw,
+            cm,
+            legs,
+            dm,
+            ets,
+            stays,
+            settings,
+            h_max_m=h_max,
+            w_max_kn=w_max,
+            m1_passes=cfg["routing"]["max_passes"],
+        )
+    except NoRoute as exc:
+        print(f"Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : {exc}")
+        sys.exit(1)
+    except ScheduleInfeasible as exc:
+        print(f"M2 : aucun horaire ne respecte les fenêtres : {exc}")
+        sys.exit(1)
+
+    ports = [c.port_id for c in calls]
+    tables = {
+        "legs": m2_legs_table(plan),
+        "calls": m2_calls_table(plan),
+        "totals": m2_totals_table(plan),
+        "duals": hour_value_table(plan, ports),
+    }
+    print("\n".join(m2_header(plan, snap, settings, args.egcs, h_max, w_max, ctx)))
+    for df in tables.values():
+        print(_printable(df).to_string(index=False))
+    for line in m2_warnings(plan, h_max, w_max):
+        print(line)
+    out_dir = Path("outputs")
+    out_dir.mkdir(exist_ok=True)
+    stem = output_stem(args.scenario, args.h_max, args.egcs, egcs_default, prefix="m2")
+    for name, df in tables.items():
+        csv = out_dir / f"{stem}_{name}.csv"
+        df.to_csv(csv, index=False)
+        print(csv)
+
+
+if __name__ == "__main__":
+    main()

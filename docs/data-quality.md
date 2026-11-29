@@ -66,3 +66,60 @@ M1 is a **fixed point of static-weight Moore-Dijkstra passes** (each pass prices
   - **NoRoute is not a proof of infeasibility.** It means that M1 found no route with the arcs pruned at its estimated passage hours of pass p. Pass 1 estimates them from the great circle, the earliest possible hours, and later passes from the previous pass's tree, so an arc over the cap at its estimated hour is pruned even when a longer detour would reach it later, under the cap. An independent time-expanded (node, hour) check, run outside the repo during the final P4 review with the same arcs, departure and speed, found later-arriving detours at caps of 3.0 to 4.0 m. Exact time-expanded routing, or an infeasibility check for NoRoute, is a P4 follow-up planned with P7 (`docs/superpowers/plans/2026-11-28-p4-followups.md`).
 - The CLI prints a run header before the table: the scenario and its kind (*rejeu des champs du* <date>, or *scénario synthétique*), H_max and W_max, the scrubber mode, and the Q8 zones applied (no-go and open-loop-ban ids), with a warning to run `make seed` when Q8 gives no no-go zone. After the table, it prints one line per leg that did not converge or is not within the limits at its realised hours.
 - Each run writes `outputs/m1_<scenario>[_hmax<value>][_<egcs>].csv` (`_<egcs>` when `--egcs` is not the config default; git-ignored, full precision) and, with `--map-hour`, an HTML Hs map with the published legs (black) and the M1 routes (dashed orange).
+
+## 2026-11-29 — M2-PL schedules (P5, E0 and E1 preview)
+
+Measured with `make schedule SCENARIO=<id>` (hybrid scrubber unless stated, H_max = `h_safe_m` = 5 m, W_max = `w_safe_kn` = 45 kn, 2026 ETS factors from Q2 and Q9, `max_passes` 3 for M1). Every number below is copied from the run output. "Published" is the published departure hours at the P4 speeds on the routes of pass 1; "M2" is the LP schedule of the last pass, re-evaluated with the exact cost.
+
+**Assumptions the results rest on (not measurements):**
+- T_end = 160.80 h: the final arrival at MRS is not published, so it is the mean speed of the other legs applied to the last leg (printed in the header);
+- windows are the published hours ± 1 h;
+- minimum stay = published stay;
+- v_min 10 kn, v_max 21.8 kn (the ship's service speed);
+- no shore power (`courant de quai : aucun`);
+- weather ceiling w = 0 in the LP (the schedule does not price Hs or wind; M1 only prunes arcs);
+- pass-1 routes are priced at P4's v̄ (Pub. 151 nm over the published hours).
+
+- **Totals, published → M2** (fuel and CO₂ in t, costs in EUR, change in %):
+
+| Scenario | Fuel t | CO₂ t | Fuel € | ETS € | Total € | Total change |
+|---|---|---|---|---|---|---|
+| `calm` | 632.49 → 627.15 (−0.84) | 1969.56 → 1952.94 (−0.84) | 472,894.59 → 468,903.62 (−0.84) | 140,246.65 → 138,655.82 (−1.13) | 613,141.24 → 607,559.44 | −5,581.80 (−0.91) |
+| `jul_2025` | 635.78 → 630.64 (−0.81) | 1979.82 → 1963.82 (−0.81) | 475,358.80 → 471,516.60 (−0.81) | 140,978.64 → 139,431.22 (−1.10) | 616,337.44 → 610,947.82 | −5,389.62 (−0.87) |
+| `mistral_2025_03` | 650.64 → 645.41 (−0.80) | 2026.09 → 2009.81 (−0.80) | 486,466.16 → 482,558.01 (−0.80) | 143,659.47 → 142,125.36 (−1.07) | 630,125.62 → 624,683.37 | −5,442.25 (−0.86) |
+| `mistral_2025_03 --h-max 4.2` | 655.04 → 647.28 (−1.18) | 2039.80 → 2015.63 (−1.18) | 489,758.69 → 483,956.09 (−1.18) | 144,893.64 → 142,649.41 (−1.55) | 634,652.33 → 626,605.50 | −8,046.83 (−1.27) |
+| `calm --egcs open_loop` | 633.58 → 628.39 (−0.82) | 1976.34 → 1960.19 (−0.82) | 497,396.27 → 493,539.43 (−0.78) | 140,856.79 → 139,308.74 (−1.10) | 638,253.06 → 632,848.18 | −5,404.88 (−0.85) |
+
+Hours ashore: 49.00 h in every run, published and M2 (minimum stay = published stay, so M2 cannot change it).
+
+- **Fixed point and LP gap.** All five runs: 2 passes, converged (max hour shift 0.00 h). Signed LP gap (exact − LP) / exact, from the header: `calm` 0.04 %, `jul_2025` 0.05 %, `mistral_2025_03` 0.06 %, `--h-max 4.2` 0.08 %, `open_loop` 0.05 %. The per-leg "Écart tangentes" column is at most 0.38 %. No run printed a warning line.
+- **Speeds per leg, `calm`** (published → M2, kn): MRS-BCN 14.47 → 13.43, BCN-LGO 12.42 → 13.09, LGO-PMO 14.38 → 14.38, PMO-NAP 13.84 → 13.84, NAP-LIV 17.38 → 15.50, LIV-MRS 14.78 → 15.72.
+  - Binding windows (hours read from the M2 columns against published ± 1 h): in `calm` the departure from BCN (24.00 h) and the arrival at LIV (135.00 h) sit at the latest bound, the arrival at BCN (14.00 h) too; LGO, PMO and NAP arrivals and departures sit at the earliest bound (61/71, 85/94, 106.5/116.5 h); the value table below lists the rows the solver reports as binding.
+  - `jul_2025` M2 speeds: 13.43, 13.09, 14.38, 13.84, 15.87, 15.31 kn; LIV moves by +0.57 h (arrival 134.57 h, departure 144.57 h), inside its window. `mistral_2025_03` M2 speeds: 13.45, 13.09, 13.77, 14.58, 15.87, 15.31 kn (published 14.48, 12.42, 14.39, 13.84, 17.38, 14.79); PMO moves by −0.37 h (arrival 85.63 h, departure 94.63 h) and LIV by +0.57 h.
+- **KKT note [C].** With the hotel term, c_k·[(n−1)·k·ρ̄·vⁿ − P_h] = λ′ under hybrid, so a cheaper-carbon leg sails faster only above ≈ 12.2 kn, while the published speeds are 12.42–17.38 kn in these runs. On the two 50 % ETS legs of `calm` the tables show BCN-LGO 12.42 → 13.09 kn (faster) and LGO-PMO 14.38 → 14.38 kn (unchanged). Both legs have their end hours on window bounds in `calm` (above), so this run does not isolate the KKT threshold. On the 100 % legs, MRS-BCN and NAP-LIV are slower and LIV-MRS faster. Nothing more is claimed from these runs about the cheaper-carbon ordering.
+- **Value of an hour, `calm`** (EUR/h; the table lists the stay rows and the cruise hour, then each binding window row, with the HiGHS dual and both one-sided finite differences +δ and −δ):
+
+| Row | Dual | +δ | −δ |
+|---|---|---|---|
+| Extra mandatory hour at BCN (cost) | 3217.72 | 3316.74 | 3217.72 |
+| Extra mandatory hour at LGO (cost) | 3189.86 | 3189.86 | 2511.47 |
+| Extra mandatory hour at PMO (cost) | 4102.21 | 4102.21 | 3896.12 |
+| Extra mandatory hour at NAP (cost) | 4102.21 | 5073.69 | 4102.21 |
+| Extra mandatory hour at LIV (cost) | 5073.69 | 5073.69 | 5073.69 |
+| Extra cruise hour (gain) | 2483.29 | 2483.29 | 2483.29 |
+| Arrival at the earliest, LGO | 678.39 | 0.00 | 678.39 |
+| Arrival at the earliest, PMO | 206.09 | 0.00 | 206.09 |
+| Arrival at the earliest, NAP | 0.00 | 0.00 | 971.48 |
+| Arrival at the latest, BCN | 99.02 | 0.00 | 99.02 |
+| Arrival at the latest, LIV | −0.00 | 0.00 | −0.00 |
+| Departure at the earliest, LGO | 0.00 | 0.00 | 678.39 |
+| Departure at the earliest, PMO | 0.00 | 0.00 | 206.09 |
+| Departure at the earliest, NAP | 971.48 | 0.00 | 971.48 |
+| Departure at the latest, BCN | 0.00 | 0.00 | 99.02 |
+| Departure at the latest, LIV | 0.00 | 0.00 | −0.00 |
+
+  - Where the dual differs from a one-sided difference: the stay rows at BCN (dual = −δ 3217.72, +δ 3316.74), LGO (dual = +δ 3189.86, −δ 2511.47), PMO (dual = +δ 4102.21, −δ 3896.12) and NAP (dual = −δ 4102.21, +δ 5073.69). LIV and the cruise hour have three equal values.
+  - Among the window rows, the arrival and departure rows of one call share their −δ value (LGO 678.39, PMO 206.09, NAP 971.48, BCN 99.02) while the dual sits on one row of the pair: arrival at the earliest at NAP has dual 0.00 against −δ 971.48, and the departure rows at LGO, PMO and BCN have dual 0.00 against −δ 678.39, 206.09 and 99.02. At this vertex the dual of a window row alone is solver-dependent, so it is not quoted as "this window is worth X EUR/h"; the −δ column carries the information.
+- **4.2 m detour (`mistral_2025_03 --h-max 4.2` vs the default run).** The M2 hours are identical (arrivals 14.00, 61.00, 85.63, 106.50, 134.57, 160.80 h). Only leg 1 changes: 192.8 nm against 188.3, M2 speed 13.77 kn against 13.45 (published speed 15.17 against 14.48), M2 fuel 65.44 t against 63.57, M2 cost 67,271.93 against 65,349.80 EUR. M2 total goes from 624,683.37 to 626,605.50 EUR (+1,922.13); the published baseline from 630,125.62 to 634,652.33 (+4,526.71). The row "arrival at the latest, BCN" prices at 1206.23 EUR/h (−δ 1206.23) against 295.32 in the default run. The leg 1 length differs from the 197.3 nm of the P4 M1 probe at the same cap; the P4 run routes with its own hours and M2's last pass with the M2 hours, and the difference was not investigated further.
+- **`open_loop` berth cost at BCN (`calm`).** BCN bans the open loop (`Boucle ouverte interdite` True), so the stay burns the compliant fuel: BCN berth cost 42,397.59 EUR against 25,903.99 EUR in the hybrid run (+16,493.60 EUR for the same 25.20 t). The other stays are unchanged. The BCN stay row prices at 4867.09 EUR/h against 3217.72 in the hybrid run. M2 total 632,848.18 EUR against 607,559.44 (hybrid); published 638,253.06 against 613,141.24. Leg 6 measures 250.8 nm in this run against 248.4 in the hybrid run.
+- Each run writes `outputs/m2_<scenario>[_hmax<value>][_<egcs>]_{legs,calls,totals,duals}.csv` (git-ignored, full precision). The CLI prints the M1 header lines, the M2 assumption lines, the four tables and the warnings.
