@@ -1,0 +1,352 @@
+"""M2-PL: the cruise schedule as a linear program (spec §4), solved by HiGHS.
+
+Variables x = [D_0..D_{m-1}, A_1..A_m, t_1..t_m, y_1..y_m] (h, h, h, t), all >= 0. The convex
+propulsion fuel f_k(t) = F_k·(d_k/t)^(n-1) is replaced by y_k held above J tangents taken at
+geometric points of [d_k/v_max, d_k/v_min]; the hotel load burns at sea (per t_k) and at berth
+(per D_i - A_i). Row names key the HiGHS marginals, the derivative of the objective with respect
+to each right-hand side. KPIs are always computed on the exact f_k (:func:`evaluate_schedule`).
+"""
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.optimize import linprog
+
+from cruise.models.economics import CallEconomics, FuelMix, LegEconomics
+
+_EPS_H = 1e-9  # slack of the per-leg pre-check, far below HiGHS's feasibility tolerance
+
+
+class ScheduleInfeasible(Exception):
+    """No schedule meets the windows, the minimum stays and the speed limits."""
+
+
+def _frozen_array(value, name: str, shape: tuple[int, ...]) -> np.ndarray:
+    """Read-only float copy of `value`; ValueError unless it has `shape` and is finite."""
+    a = np.array(value, dtype=float)
+    if a.shape != shape:
+        raise ValueError(f"{name} has shape {a.shape}, expected {shape}")
+    if not np.all(np.isfinite(a)):
+        raise ValueError(f"{name} must be finite")
+    a.setflags(write=False)
+    return a
+
+
+@dataclass(frozen=True, eq=False)
+class ScheduleProblem:
+    """M2-PL inputs for m legs and m-1 stays: leg k = legs[k-1], call i = stays[i-1].
+
+    Hours count from T0. Windows bound A_1..A_{m-1} and D_1..D_{m-1}; D_0 = dep0_h and
+    A_m = t_end_h. Validated on construction and on every `dataclasses.replace`.
+    """
+
+    legs: tuple[LegEconomics, ...]
+    stays: tuple[CallEconomics, ...]
+    eua_eur: float
+    dep0_h: float
+    arr_lo_h: np.ndarray  # (m-1,) A_1..A_{m-1}
+    arr_hi_h: np.ndarray
+    dep_lo_h: np.ndarray  # (m-1,) D_1..D_{m-1}
+    dep_hi_h: np.ndarray
+    min_stay_h: np.ndarray  # (m-1,)
+    t_end_h: float  # A_m = t_end_h
+    v_min_kn: float
+    v_max_kn: np.ndarray  # (m,)
+    tangents: int
+    shore_value_eur_per_h: np.ndarray  # (m-1,) w_i
+
+    def __post_init__(self) -> None:
+        legs, stays = tuple(self.legs), tuple(self.stays)
+        m = len(legs)
+        if m < 1:
+            raise ValueError("a schedule needs at least one leg")
+        if len(stays) != m - 1:
+            raise ValueError(f"{m} legs need {m - 1} stays, got {len(stays)}")
+        object.__setattr__(self, "legs", legs)
+        object.__setattr__(self, "stays", stays)
+        for name in (
+            "arr_lo_h",
+            "arr_hi_h",
+            "dep_lo_h",
+            "dep_hi_h",
+            "min_stay_h",
+            "shore_value_eur_per_h",
+        ):
+            object.__setattr__(self, name, _frozen_array(getattr(self, name), name, (m - 1,)))
+        object.__setattr__(self, "v_max_kn", _frozen_array(self.v_max_kn, "v_max_kn", (m,)))
+        for name in ("eua_eur", "dep0_h", "t_end_h", "v_min_kn"):
+            if not np.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} must be finite")
+        if not (self.v_min_kn > 0.0 and np.all(self.v_max_kn > self.v_min_kn)):
+            raise ValueError(f"need 0 < v_min < v_max, got {self.v_min_kn} and {self.v_max_kn}")
+        if int(self.tangents) != self.tangents or self.tangents < 2:
+            raise ValueError(f"tangents must be an integer >= 2, got {self.tangents}")
+        if np.any(self.arr_lo_h > self.arr_hi_h) or np.any(self.dep_lo_h > self.dep_hi_h):
+            raise ValueError("every window needs lo <= hi")
+        if not all(np.isfinite(leg.nm) and leg.nm > 0.0 for leg in legs):
+            raise ValueError("every leg needs a finite length > 0 nm")
+
+
+@dataclass(frozen=True, eq=False)
+class Schedule:
+    """HiGHS optimum: the hours, the LP fuel y_k and every row's marginal by name."""
+
+    dep_h: np.ndarray  # (m,) D_0..D_{m-1}
+    arr_h: np.ndarray  # (m,) A_1..A_m
+    sail_h: np.ndarray  # (m,)
+    v_kn: np.ndarray  # (m,) nm / sail_h
+    fuel_lp_t: np.ndarray  # (m,) y_k
+    objective_eur: float
+    marginals: dict[str, float]  # every row name -> HiGHS marginal
+    solve_s: float
+
+
+@dataclass(frozen=True, eq=False)
+class ScheduleCost:
+    """A schedule's cost on the exact fuel curve, never the tangents."""
+
+    v_kn: np.ndarray
+    prop_fuel_t: np.ndarray  # (m,)
+    hotel_sea_fuel_t: np.ndarray  # (m,)
+    berth_fuel_t: np.ndarray  # (m-1,)
+    leg_eur: np.ndarray  # (m,) fuel + ETS of propulsion and hotel at sea
+    stay_eur: np.ndarray  # (m-1,)
+    fuel_t: float
+    co2_t: float
+    fuel_eur: float
+    ets_eur: float
+    shore_value_eur: float
+    total_eur: float  # leg_eur.sum() + stay_eur.sum() - shore_value_eur
+    ashore_h: float
+
+
+def schedule_problem(
+    legs: list[LegEconomics],
+    stays: list[CallEconomics],
+    pub_dep_h: np.ndarray,
+    pub_arr_h: np.ndarray,
+    *,
+    eua_eur: float,
+    window_tol_h: float,
+    v_min_kn: float,
+    v_max_kn: float,
+    tangents: int = 12,
+) -> ScheduleProblem:
+    """M2-PL problem around a published timetable (pub_dep_h, pub_arr_h of shape (m,)).
+
+    Calls 1..m-1 get the published hours ± `window_tol_h`, the published stay as minimum stay
+    and w = 0; D_0 and A_m are the published first departure and last arrival.
+
+    Raises:
+        ValueError: on a negative or non-finite tolerance, timetables whose lengths differ from
+            each other or from `legs`, 0 < v_min < v_max failing, or `tangents` < 2.
+    """
+    if not (np.isfinite(window_tol_h) and window_tol_h >= 0.0):
+        raise ValueError(f"window_tol_h must be finite and >= 0, got {window_tol_h}")
+    dep = np.asarray(pub_dep_h, dtype=float)
+    arr = np.asarray(pub_arr_h, dtype=float)
+    m = len(legs)
+    if dep.shape != (m,) or arr.shape != (m,):
+        raise ValueError(f"{m} legs need timetables of shape ({m},), got {dep.shape}, {arr.shape}")
+    return ScheduleProblem(
+        legs=tuple(legs),
+        stays=tuple(stays),
+        eua_eur=eua_eur,
+        dep0_h=float(dep[0]),
+        arr_lo_h=arr[:-1] - window_tol_h,
+        arr_hi_h=arr[:-1] + window_tol_h,
+        dep_lo_h=dep[1:] - window_tol_h,
+        dep_hi_h=dep[1:] + window_tol_h,
+        min_stay_h=dep[1:] - arr[:-1],
+        t_end_h=float(arr[-1]),
+        v_min_kn=v_min_kn,
+        v_max_kn=np.full(m, v_max_kn, dtype=float),
+        tangents=tangents,
+        shore_value_eur_per_h=np.zeros(m - 1),
+    )
+
+
+def tangent_points(t_lo: float, t_hi: float, j: int) -> np.ndarray:
+    """`j` geometric points on [t_lo, t_hi], both ends included (equal ratios, uniform error)."""
+    if j < 2:
+        raise ValueError(f"need at least 2 tangent points, got {j}")
+    if not 0.0 < t_lo < t_hi:
+        raise ValueError(f"need 0 < t_lo < t_hi, got {t_lo} and {t_hi}")
+    return np.geomspace(t_lo, t_hi, int(j))
+
+
+def _check_legs(prob: ScheduleProblem) -> None:
+    """Raise ScheduleInfeasible for a leg whose own bounds no speed in [v_min, v_max] meets."""
+    d_lo = np.concatenate([[prob.dep0_h], prob.dep_lo_h])
+    d_hi = np.concatenate([[prob.dep0_h], prob.dep_hi_h])
+    a_lo = np.concatenate([prob.arr_lo_h, [prob.t_end_h]])
+    a_hi = np.concatenate([prob.arr_hi_h, [prob.t_end_h]])
+    for k, leg in enumerate(prob.legs, start=1):
+        longest, shortest = a_hi[k - 1] - d_lo[k - 1], a_lo[k - 1] - d_hi[k - 1]
+        v_max = prob.v_max_kn[k - 1]
+        fastest, slowest = leg.nm / v_max, leg.nm / prob.v_min_kn
+        if fastest > longest + _EPS_H:
+            raise ScheduleInfeasible(
+                f"leg {k} ({leg.a} -> {leg.b}): {leg.nm:.1f} nm need {fastest:.2f} h at "
+                f"{v_max:g} kn, its windows allow at most {longest:.2f} h"
+            )
+        if slowest < shortest - _EPS_H:
+            raise ScheduleInfeasible(
+                f"leg {k} ({leg.a} -> {leg.b}): {leg.nm:.1f} nm take at most {slowest:.2f} h at "
+                f"{prob.v_min_kn:g} kn, its windows force at least {shortest:.2f} h"
+            )
+
+
+class _Rows:
+    """Named constraint rows over `n` variables: coefficients by index, then the rhs."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.rows: list[np.ndarray] = []
+        self.rhs: list[float] = []
+        self.names: list[str] = []
+
+    def add(self, name: str, coefs: dict[int, float], rhs: float) -> None:
+        row = np.zeros(self.n)
+        for i, c in coefs.items():
+            row[i] = c
+        self.rows.append(row)
+        self.rhs.append(float(rhs))
+        self.names.append(name)
+
+    def matrix(self) -> tuple[np.ndarray, np.ndarray]:
+        return np.array(self.rows).reshape(-1, self.n), np.array(self.rhs)
+
+
+def solve_schedule(prob: ScheduleProblem) -> Schedule:
+    """Cheapest schedule of `prob` on the tangent fuel curve (spec §4 M2-PL), by HiGHS.
+
+    Raises:
+        ScheduleInfeasible: when a leg cannot meet its own bounds (named with its hours), or
+            HiGHS proves the LP infeasible.
+        RuntimeError: on any other HiGHS failure.
+    """
+    _check_legs(prob)
+    m = len(prob.legs)
+    d_ix, a_ix, t_ix, y_ix = (np.arange(m) + o * m for o in range(4))  # D_0.., A_1.., t_1.., y_1..
+    eq, ub = _Rows(4 * m), _Rows(4 * m)
+
+    eq.add("dep_0", {d_ix[0]: 1.0}, prob.dep0_h)
+    for k in range(1, m + 1):
+        eq.add(f"leg_{k}", {a_ix[k - 1]: 1.0, d_ix[k - 1]: -1.0, t_ix[k - 1]: -1.0}, 0.0)
+    eq.add("t_end", {a_ix[m - 1]: 1.0}, prob.t_end_h)
+
+    for k, leg in enumerate(prob.legs, start=1):
+        taus = tangent_points(leg.nm / prob.v_max_kn[k - 1], leg.nm / prob.v_min_kn, prob.tangents)
+        f = leg.prop_fuel_t(taus)
+        df = -(leg.n_exp - 1.0) * f / taus
+        for j, (tau, fj, dfj) in enumerate(zip(taus, f, df), start=1):
+            ub.add(f"tan_{k}_{j}", {t_ix[k - 1]: dfj, y_ix[k - 1]: -1.0}, dfj * tau - fj)
+    for k, leg in enumerate(prob.legs, start=1):
+        ub.add(f"vmax_{k}", {t_ix[k - 1]: -1.0}, -leg.nm / prob.v_max_kn[k - 1])
+    for k, leg in enumerate(prob.legs, start=1):
+        ub.add(f"vmin_{k}", {t_ix[k - 1]: 1.0}, leg.nm / prob.v_min_kn)
+    calls = range(1, m)  # A_i = a_ix[i-1], D_i = d_ix[i]
+    for i in calls:
+        ub.add(f"arr_lo_{i}", {a_ix[i - 1]: -1.0}, -prob.arr_lo_h[i - 1])
+    for i in calls:
+        ub.add(f"arr_hi_{i}", {a_ix[i - 1]: 1.0}, prob.arr_hi_h[i - 1])
+    for i in calls:
+        ub.add(f"dep_lo_{i}", {d_ix[i]: -1.0}, -prob.dep_lo_h[i - 1])
+    for i in calls:
+        ub.add(f"dep_hi_{i}", {d_ix[i]: 1.0}, prob.dep_hi_h[i - 1])
+    for i in calls:
+        ub.add(f"stay_{i}", {a_ix[i - 1]: 1.0, d_ix[i]: -1.0}, -prob.min_stay_h[i - 1])
+
+    c = np.zeros(4 * m)
+    for k, leg in enumerate(prob.legs, start=1):
+        c[y_ix[k - 1]] = leg.prop.cost_per_t(prob.eua_eur, leg.ets_factor)
+        c[t_ix[k - 1]] = leg.hotel.cost_per_t(prob.eua_eur, leg.ets_factor) * leg.hotel_t_per_h
+    for i in calls:
+        stay = prob.stays[i - 1]
+        c_i = stay.fuel.cost_per_t(prob.eua_eur, stay.ets_factor) * stay.hotel_t_per_h
+        c_i -= prob.shore_value_eur_per_h[i - 1]
+        c[d_ix[i]] += c_i
+        c[a_ix[i - 1]] -= c_i
+
+    a_eq, b_eq = eq.matrix()
+    a_ub, b_ub = ub.matrix()
+    t0 = time.perf_counter()
+    res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
+    solve_s = time.perf_counter() - t0
+    if res.status == 2:
+        raise ScheduleInfeasible(f"HiGHS: {res.message}")
+    if res.status != 0:
+        raise RuntimeError(f"HiGHS status {res.status}: {res.message}")
+
+    x = res.x
+    nm = np.array([leg.nm for leg in prob.legs])
+    marginals = np.concatenate([res.eqlin.marginals, res.ineqlin.marginals])
+    return Schedule(
+        dep_h=x[d_ix],
+        arr_h=x[a_ix],
+        sail_h=x[t_ix],
+        v_kn=nm / x[t_ix],
+        fuel_lp_t=x[y_ix],
+        objective_eur=float(res.fun),
+        marginals={n: float(v) for n, v in zip(eq.names + ub.names, marginals)},
+        solve_s=solve_s,
+    )
+
+
+def evaluate_schedule(
+    prob: ScheduleProblem, *, dep_h: np.ndarray, arr_h: np.ndarray
+) -> ScheduleCost:
+    """Fuel, CO2, EUR and hours ashore of the schedule (dep_h, arr_h) on the exact fuel curve.
+
+    Raises:
+        ValueError: unless both arrays have shape (m,) and every sailing time is > 0.
+    """
+    m = len(prob.legs)
+    dep = np.asarray(dep_h, dtype=float)
+    arr = np.asarray(arr_h, dtype=float)
+    if dep.shape != (m,) or arr.shape != (m,):
+        raise ValueError(f"{m} legs need hours of shape ({m},), got {dep.shape}, {arr.shape}")
+    sail = arr - dep
+    if not np.all(sail > 0.0):
+        raise ValueError(f"every sailing time must be > 0 h, got {sail}")
+    stay_h = dep[1:] - arr[:-1]
+    legs, stays = prob.legs, prob.stays
+    leg_phi = np.array([leg.ets_factor for leg in legs])
+    stay_phi = np.array([s.ets_factor for s in stays])
+    prop = np.array([leg.prop_fuel_t(t) for leg, t in zip(legs, sail)])
+    hotel = np.array([leg.hotel_t_per_h for leg in legs]) * sail
+    berth = np.array([s.hotel_t_per_h for s in stays]) * stay_h
+    burns = [
+        _burn(prop, [leg.prop for leg in legs], leg_phi, prob.eua_eur),
+        _burn(hotel, [leg.hotel for leg in legs], leg_phi, prob.eua_eur),
+        _burn(berth, [s.fuel for s in stays], stay_phi, prob.eua_eur),
+    ]
+    (prop_eur, prop_ets, _), (hotel_eur, hotel_ets, _), (berth_eur, berth_ets, _) = burns
+    leg_eur = prop_eur + prop_ets + hotel_eur + hotel_ets
+    stay_eur = berth_eur + berth_ets
+    shore_value = float(prob.shore_value_eur_per_h @ stay_h)
+    return ScheduleCost(
+        v_kn=np.array([leg.nm for leg in legs]) / sail,
+        prop_fuel_t=prop,
+        hotel_sea_fuel_t=hotel,
+        berth_fuel_t=berth,
+        leg_eur=leg_eur,
+        stay_eur=stay_eur,
+        fuel_t=float(prop.sum() + hotel.sum() + berth.sum()),
+        co2_t=float(sum(co2.sum() for _, _, co2 in burns)),
+        fuel_eur=float(sum(eur.sum() for eur, _, _ in burns)),
+        ets_eur=float(sum(ets.sum() for _, ets, _ in burns)),
+        shore_value_eur=shore_value,
+        total_eur=float(leg_eur.sum() + stay_eur.sum() - shore_value),
+        ashore_h=float(stay_h.sum()),
+    )
+
+
+def _burn(
+    fuel: np.ndarray, mixes: list[FuelMix], phi: np.ndarray, eua_eur: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fuel EUR, ETS EUR and tCO2 of each element of `fuel` (t), burnt as `mixes`."""
+    co2 = fuel * np.array([mix.cf for mix in mixes])
+    return fuel * np.array([mix.eur_per_t for mix in mixes]), eua_eur * co2 * phi, co2
