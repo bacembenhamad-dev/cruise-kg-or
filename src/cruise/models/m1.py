@@ -20,6 +20,7 @@ from cruise.weather.snapshot import WeatherSnapshot
 
 DESCRIPTION = "Routage météo M1 : routes de l'itinéraire sur un scénario météo gelé."
 OUT_DIR = Path("outputs")
+NM_COLUMNS = ("nm", "nm publié", "nm M2")  # route lengths, printed to 1 decimal (M1 and M2)
 COLUMNS = [
     "Leg",
     "De",
@@ -162,10 +163,10 @@ def output_stem(
 
 
 def _printable(df: pd.DataFrame) -> pd.DataFrame:
-    """Display copy: nm columns ("nm", "nm ...") to 1 decimal, other floats to 2, never -0."""
+    """Display copy: route lengths (`NM_COLUMNS`) to 1 decimal, other floats to 2, never -0."""
     out = df.copy()
     for col in out.select_dtypes("float").columns:
-        out[col] = out[col].round(1 if col == "nm" or col.startswith("nm ") else 2) + 0.0
+        out[col] = out[col].round(1 if col in NM_COLUMNS else 2) + 0.0
     return out
 
 

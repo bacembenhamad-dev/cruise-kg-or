@@ -106,3 +106,14 @@ def test_printable_rounds_without_negative_zero():
     assert not np.signbit(out.loc[0, "nm M2"]) and not np.signbit(out.loc[0, "x"])
     assert "-0.0" not in out.to_string(index=False)
     assert out["n"].tolist() == [3]
+
+
+@pytest.mark.unit
+def test_printable_keeps_m1_ratio_and_calm_length_at_two_decimals():
+    df = pd.DataFrame(
+        {"nm / Pub. 151": [1.0444], "nm sans météo": [12.3456], "nm publié": [197.26]}
+    )
+    out = _printable(df)
+    assert out.loc[0, "nm / Pub. 151"] == 1.04
+    assert out.loc[0, "nm sans météo"] == 12.35
+    assert out.loc[0, "nm publié"] == 197.3
