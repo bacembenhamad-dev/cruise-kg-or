@@ -129,3 +129,64 @@ Measured with `make schedule SCENARIO=<id>` on the committed code of the P5 fix 
 - **`open_loop` berth cost at BCN (`calm`).** BCN bans the open loop (`Boucle ouverte interdite` True), so the stay burns the compliant fuel: BCN berth cost 42,397.59 EUR against 25,903.99 EUR in the hybrid run (+16,493.60 EUR, derived, for the same 25.20 t). The other stays are unchanged. The BCN stay row prices at 4747.79 EUR/h against 3098.43 in the hybrid run. M2 total 632,811.95 EUR against 607,529.43 (hybrid); published 638,253.06 against 613,141.24. Leg 6 measures 250.8 nm in this run against 248.4 in the hybrid run.
 - **NoRoute exit (`mistral_2025_03 --h-max 3.5`).** The CLI prints the three M1 header lines (scenario, limits `Hs ≤ 3.5 m`, Q8 zones), then `Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : passe 1 : no route MRS -> BCN in scenario mistral_2025_03 with Hs <= 3.5 m and wind <= 45.0 kn (pass 1)`, and exits with status 1 (`make` reports `Error 1`). "passe 1" is the M1 ↔ M2 fixed-point pass, "(pass 1)" M1's own pass. No output file is written.
 - Each run writes `outputs/m2_<scenario>[_hmax<value>][_<egcs>]_{legs,calls,totals,duals}.csv` (git-ignored, full precision). The CLI prints the M1 header lines before planning, then the M2 assumption lines, the four tables, the legend under the value of an hour, and the warnings.
+
+## 2026-12-16 — Pareto fronts and saved runs (P6)
+
+Measured on 2026-12-16 with the code of commit 02fbb1c, after `make seed`: `make pareto SCENARIO=calm ARGS="--comfort --save"`, `make pareto SCENARIO=mistral_2025_03 ARGS="--comfort --save"`, `make compare ARGS="--list"` and `make compare ARGS="MSC-MERAVIGLIA-2026-07-20:optimised:m2_calm MSC-MERAVIGLIA-2026-07-20:optimised:m2_mistral_2025_03"`, plus `make schedule SCENARIO=calm` and `make schedule SCENARIO=mistral_2025_03` the same day for the base totals. Hybrid scrubber, H_max = `h_safe_m` = 5 m, W_max = `w_safe_kn` = 45 kn, `pareto.points` 11, M2 settings as in the P5 entry. Values are copied from the run output; a value marked *derived* is computed from printed values, and the operation is given.
+
+**Assumptions the results rest on (not measurements):**
+- [C] D2: the ε front keeps the base plan's routes and re-times them to each point (each arc's weather re-read at its new hour); it does not re-route. A point whose re-timed route broke H_safe or W_safe would show `Dans les limites` False, and only a full re-plan could find it a detour.
+- [H] the comfort grid `pareto.comfort_h_max_m` = 5.0, 4.5, 4.0, 3.5 m is an assumed company policy, as is H_safe = 5 m.
+- [H] D1: f₂ is the total hours ashore Σ (D_i − A_i), every call weighted 1.
+
+- **Base = `make schedule`.** The first row of each front equals the M2 total of `make schedule` run the same day: `calm` 607,529.43 EUR in both, `mistral_2025_03` 624,526.16 EUR in both.
+- **ε front** (`Front ε`, 11 points; cost = exact total cost in EUR, slope = HiGHS dual of the ε row in EUR per extra hour ashore; `Heures à terre` equals ε on every row):
+
+| ε (h) | `calm` cost | `calm` slope | `mistral_2025_03` cost | `mistral_2025_03` slope |
+|---|---|---|---|---|
+| 49.0 | 607,529.43 | 3180.39 | 624,526.16 | 2857.48 |
+| 50.0 | 610,914.12 | 3555.35 | 628,173.26 | 3893.18 |
+| 51.0 | 614,621.60 | 3864.79 | 632,309.80 | 4336.30 |
+| 52.0 | 618,660.86 | 4290.92 | 636,985.90 | 5170.32 |
+| 53.0 | 623,411.73 | 5050.15 | 642,344.83 | 5502.51 |
+| 54.0 | 628,666.53 | 5430.18 | 647,986.73 | 5795.37 |
+| 55.0 | 634,261.68 | 5791.70 | 653,944.67 | 6124.65 |
+| 56.0 | 640,273.19 | 6273.88 | 660,246.09 | 6496.26 |
+| 57.0 | 647,085.02 | 7434.79 | 667,118.44 | 7440.17 |
+| 58.0 | 655,254.77 | 8968.61 | 675,294.11 | 8975.10 |
+| 59.0 | 665,172.50 | 10955.10 | 685,219.01 | 10963.02 |
+
+  - Range: ε from 49.0 to 59.0 h in both scenarios. The ten extra hours (derived: 59.0 − 49.0) match 2 h of window slack (± 1 h) on each of the five stays (derived: 5 × 2 h).
+  - Ends: `calm` 607,529.43 → 665,172.50 EUR (`Écart au moins cher` +57,643.06), slope 3180.39 → 10955.10 EUR/h; `mistral_2025_03` 624,526.16 → 685,219.01 EUR (+60,692.85), slope 2857.48 → 10963.02 EUR/h.
+  - Monotone: the cost and the dual slope increase at every step in both fronts (convex front, as the LP value function must be).
+  - One-sided slopes at the ends. At ε = 49.0 h, `calm` +δ 3180.46, −δ 0.00; `mistral_2025_03` +δ 3413.63, −δ 0.00. There every stay is at its minimum and the ε row binds with them, so the dual is not unique: it is one value in [−δ, +δ], and +δ is the cost of the first extra hour ashore. That +δ equals the smallest +δ of the five stay rows printed by `make schedule` the same day (derived: `calm` LGO 3180.46 against BCN 3435.55, PMO 3886.71, NAP 5380.53, LIV 5380.53; `mistral_2025_03` LGO 3413.63 against BCN 4154.89, PMO 4119.89, NAP 5402.04, LIV 5402.04), consistent with the first extra hour going to the LGO stay. At ε = 59.0 h, +δ is NaN (no schedule gives more hours ashore) and −δ equals the dual (10955.10 and 10963.02).
+- **Limits on the ε front [C].** All 22 points are within the limits (`Dans les limites` True on every row). Re-timed Hs max: 0.0 m on every `calm` point, 4.28 m on every `mistral_2025_03` point (limit 5 m), so no point would have needed a re-route at H_safe.
+- **Comfort front** (`Front confort`, the full fixed point at each H_max [H]):
+
+| H_max allowed (m) | `calm` | `mistral_2025_03` |
+|---|---|---|
+| 5.0 | Hs met 0.0 m, 0.0 h above H_comf, 607,529.43 EUR, converged, `ok` | Hs met 4.28 m, 45.49 h above H_comf, 624,526.16 EUR, converged, `ok` |
+| 4.5 | same as 5.0 | same as 5.0 |
+| 4.0 | same as 5.0 | no plan |
+| 3.5 | same as 5.0 | no plan |
+
+  - `mistral_2025_03` at 4.0 m, status `aucune route M1 : passe 1 du point fixe M1 ↔ M2 : aucune route MRS → BCN dans le scénario mistral_2025_03 avec Hs ≤ 4.0 m et vent ≤ 45.0 kn (passe M1 2)`; at 3.5 m the same text with `Hs ≤ 3.5 m` and `(passe M1 1)`. The other columns are NaN and `Convergé` False. A NoRoute is not a proof of infeasibility (P4 entry).
+  - `calm` has no waves, so no H_max prunes anything and the front is flat. On the Mistral rejeu, 4.5 m prunes nothing either (the routes meet 4.28 m at most), and the next grid value, 4.0 m, has no M1 route. The grid has no value between 4.0 and 4.5 m, so this front shows no H_max at which M1 detours instead of failing (the P5 entry measured one, `--h-max 4.2`).
+- **Saved runs.** `--save` printed one `Run enregistré dans le graphe : …` line per run: 11 `pareto` runs per scenario (`…:pareto:m2_<scenario>:eps49.00` to `eps59.00`) and one `optimised` run per comfort value with a plan (`calm`: `m2_calm`, `m2_calm_hmax4.5`, `m2_calm_hmax4`, `m2_calm_hmax3.5`; `mistral_2025_03`: `m2_mistral_2025_03`, `m2_mistral_2025_03_hmax4.5`). `make compare ARGS="--list"` listed all 28 runs. A second `make seed` right after reported 29 `Route` nodes (the published route and the 28 runs), and `--list` still listed the 28 runs.
+- **`calm` (A) vs `mistral_2025_03` (B), from `make compare`.** Parameters: only `scenario_id` differs. Totals:
+
+| Total | A | B | B − A | % |
+|---|---|---|---|---|
+| Distance (nm) | 1581.76 | 1582.17 | 0.41 | 0.03 |
+| Fuel (t) | 627.09 | 645.32 | 18.23 | 2.91 |
+| CO₂ (t) | 1952.76 | 2009.53 | 56.77 | 2.91 |
+| Fuel cost (EUR) | 468,860.45 | 482,491.98 | 13,631.53 | 2.91 |
+| ETS cost (EUR) | 138,668.98 | 142,034.18 | 3,365.20 | 2.43 |
+| Total cost (EUR) | 607,529.43 | 624,526.16 | 16,996.73 | 2.80 |
+| Hours ashore | 49.00 | 49.00 | 0.00 | 0.00 |
+| Hours above H_comf | 0.00 | 45.49 | 45.49 | NaN |
+| Hs max (m) | 0.00 | 4.28 | 4.28 | NaN |
+
+  - The LP gap row prints 0.00 for both runs with a change of −30.13 %: the relative change of two gaps that both round to 0.00, numerical noise rather than a difference between the runs.
+  - Legs: the M2 speeds differ by at most 0.22 kn (PMO-NAP 14.00 → 14.22 kn; LGO-PMO 14.24 → 14.06 kn).
+- Each run writes `outputs/pareto_<scenario>[_hmax<value>][_<egcs>]_front.csv`, and `_comfort.csv` with `--comfort` (git-ignored, full precision). The CLI prints the M1 header lines, the M2 assumption lines of the base plan, then each front under its title.
