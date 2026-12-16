@@ -104,6 +104,7 @@ def test_row_label_names_ports():
     assert "BCN" in row_label("stay_0", ports)
     assert "LGO" in row_label("stay_1", ports)
     assert "croisière" in row_label("t_end", ports)
+    assert row_label("ashore", ports) == "Heure à terre en plus, contrainte ε (coût)"
     assert row_label("arr_hi_2", ports) == "Arrivée au plus tard à PMO (gain si relâchée d'1 h)"
     assert row_label("vmax_3", ports) == "Vitesse max, trajet 3 (gain si relâchée d'1 h)"
     assert row_label("dep_lo_1", ports).startswith("Départ au plus tôt de LGO")

@@ -76,6 +76,8 @@ def row_label(name: str, ports: list[str]) -> str:
     """
     if name == "t_end":
         return "Heure de croisière en plus (gain)"
+    if name == "ashore":
+        return "Heure à terre en plus, contrainte ε (coût)"
     family, _, idx = name.rpartition("_")
     if not idx.isdigit():
         raise ValueError(f"unknown row {name!r}")

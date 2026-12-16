@@ -65,6 +65,7 @@ class ScheduleProblem:
     tangents: int
     shore_value_eur_per_h: np.ndarray  # (m-1,) w_i
     refine: bool = False
+    ashore_min_h: float | None = None  # ε: when set, sum of the stays >= ε (row "ashore")
 
     def __post_init__(self) -> None:
         legs, stays = tuple(self.legs), tuple(self.stays)
@@ -98,6 +99,11 @@ class ScheduleProblem:
             raise ValueError("every leg needs a finite length > 0 nm")
         if not isinstance(self.refine, bool | np.bool_):
             raise ValueError(f"refine must be a bool, got {self.refine!r}")
+        if self.ashore_min_h is not None:
+            if not (np.isfinite(self.ashore_min_h) and self.ashore_min_h >= 0.0):
+                raise ValueError(f"ashore_min_h must be finite and >= 0, got {self.ashore_min_h}")
+            if m < 2:
+                raise ValueError("ashore_min_h needs at least one call (2 legs)")
 
 
 @dataclass(frozen=True, eq=False)
@@ -150,6 +156,8 @@ class HourValue:
       plus = (cost(s+δ) − cost(s))/δ, minus = (cost(s) − cost(s−δ))/δ.
     - ``t_end``: saving of one more cruise hour (A_m = T);
       plus = (cost(T) − cost(T+δ))/δ, minus = (cost(T−δ) − cost(T))/δ.
+    - ``ashore``: cost of one more hour ashore in total (ε-constraint, Σ stays >= ε), the Pareto
+      slope; plus = (cost(ε+δ) − cost(ε))/δ, minus = (cost(ε) − cost(ε−δ))/δ, NaN when ε−δ < 0.
     - window and speed rows (:func:`active_duals`): saving per hour of relaxing the row's rhs b,
       i.e. arr_hi/dep_hi one hour later, arr_lo/dep_lo one hour earlier, the v_max floor on t_k
       one hour lower, the v_min ceiling on t_k one hour higher;
@@ -406,6 +414,9 @@ def _lp(prob: ScheduleProblem, taus: tuple[np.ndarray, ...]) -> tuple[np.ndarray
         ub.add(f"dep_hi_{i}", {d_ix[i]: 1.0}, prob.dep_hi_h[i - 1])
     for i in calls:
         ub.add(f"stay_{i}", {a_ix[i - 1]: 1.0, d_ix[i]: -1.0}, -prob.min_stay_h[i - 1])
+    if prob.ashore_min_h is not None:  # sum(A_i - D_i) <= -ε
+        coefs = {a_ix[i - 1]: 1.0 for i in calls} | {d_ix[i]: -1.0 for i in calls}
+        ub.add("ashore", coefs, -prob.ashore_min_h)
 
     c = np.zeros(4 * m)
     for k, leg in enumerate(prob.legs, start=1):
@@ -460,7 +471,12 @@ def _solve(
     prob: ScheduleProblem, rhs_shift: dict[str, float], taus: tuple[np.ndarray, ...]
 ) -> Schedule:
     """HiGHS optimum of the LP of `prob` on the tangents `taus`, with rhs_shift[name] added to
-    the rhs b of row `name`."""
+    the rhs b of row `name`.
+
+    On infeasibility the message is diagnosed (:func:`schedule_conflict`, then the unreachable ε)
+    only when `rhs_shift` is empty; a shifted probe (finite differences, whose caller drops the
+    message) raises the plain "HiGHS : ..." fallback directly.
+    """
     m = len(prob.legs)
     d_ix, a_ix, t_ix, y_ix = _columns(m)
     c, eq, ub = _lp(prob, taus)
@@ -473,9 +489,15 @@ def _solve(
     res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
     solve_s = time.perf_counter() - t0
     if res.status == 2:
-        conflict = schedule_conflict(prob)
-        if conflict is not None:
-            raise ScheduleInfeasible(conflict.message())
+        if not rhs_shift:
+            conflict = schedule_conflict(prob)
+            if conflict is not None:
+                raise ScheduleInfeasible(conflict.message())
+            if prob.ashore_min_h is not None:
+                raise ScheduleInfeasible(
+                    f"aucun horaire n'atteint {prob.ashore_min_h:.2f} h à terre "
+                    f"(maximum {max_ashore_h(prob):.2f} h)"
+                )
         raise ScheduleInfeasible(f"HiGHS : {res.message}")
     if res.status != 0:
         raise RuntimeError(f"HiGHS status {res.status}: {res.message}")
@@ -495,6 +517,35 @@ def _solve(
         taus=taus,
         solves=1,
     )
+
+
+def max_ashore_h(prob: ScheduleProblem) -> float:
+    """Largest total hours ashore, Σ_i (D_i − A_i), under every row of `prob` but `ashore`.
+
+    Solved by HiGHS on the tangent grid (the fuel rows do not involve the stays' hours).
+
+    Raises:
+        ScheduleInfeasible: like :func:`solve_schedule`, when the other rows have no solution.
+        RuntimeError: on any other HiGHS failure.
+    """
+    prob = replace(prob, ashore_min_h=None)
+    _check_legs(prob)
+    m = len(prob.legs)
+    d_ix, a_ix, _, _ = _columns(m)
+    _, eq, ub = _lp(prob, _grid(prob))
+    c = np.zeros(4 * m)
+    c[d_ix[1:]], c[a_ix[: m - 1]] = -1.0, 1.0
+    a_eq, b_eq = eq.matrix({})
+    a_ub, b_ub = ub.matrix({})
+    res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
+    if res.status == 2:
+        conflict = schedule_conflict(prob)
+        if conflict is not None:
+            raise ScheduleInfeasible(conflict.message())
+        raise ScheduleInfeasible(f"HiGHS : {res.message}")
+    if res.status != 0:
+        raise RuntimeError(f"HiGHS status {res.status}: {res.message}")
+    return float(-res.fun)
 
 
 def evaluate_schedule(
@@ -605,7 +656,29 @@ def value_of_hour(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3)
         values.append(HourValue(row, -sched.marginals[row], (up - cost) / d, (cost - down) / d))
     up, down = (_cost_eur(replace(prob, t_end_h=prob.t_end_h + s), {}, sched.taus) for s in (d, -d))
     values.append(HourValue("t_end", -sched.marginals["t_end"], (cost - up) / d, (down - cost) / d))
+    if prob.ashore_min_h is not None:
+        values.append(ashore_value(prob, sched, delta_h))
     return values
+
+
+def ashore_value(prob: ScheduleProblem, sched: Schedule, delta_h: float = 1e-3) -> HourValue:
+    """Cost of one more hour ashore in total: the slope of the Pareto front at ε (EUR/h).
+
+    `sched` is the optimum of `prob` with `prob.ashore_min_h` = ε. dual = −marginal of the
+    `ashore` row; plus and minus are the one-sided differences of the LP objective re-solved
+    on `sched.taus` with ε ± delta_h (signs in :class:`HourValue`); minus is NaN when
+    ε − delta_h < 0 or that re-solve is infeasible.
+
+    Raises:
+        ValueError: when `prob.ashore_min_h` is None, or delta_h is not finite and > 0.
+    """
+    if prob.ashore_min_h is None:
+        raise ValueError("ashore_value needs a problem with ashore_min_h set")
+    _check_delta(delta_h)
+    cost, d = sched.objective_eur, delta_h
+    up = _cost_eur(prob, {"ashore": -d}, sched.taus)  # row: Σ(A − D) <= −ε
+    down = _cost_eur(prob, {"ashore": d}, sched.taus) if prob.ashore_min_h >= d else float("nan")
+    return HourValue("ashore", -sched.marginals["ashore"], (up - cost) / d, (cost - down) / d)
 
 
 def active_duals(
