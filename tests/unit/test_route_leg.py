@@ -8,7 +8,7 @@ from cruise.data.distances import load_distance_matrix
 from cruise.data.sea_graph import route_geometry
 from cruise.models.arc_cost import cost_model, fuel_t
 from cruise.models.dijkstra import NoRoute
-from cruise.models.routing import LegRouter, RoutingContext, route_leg
+from cruise.models.routing import LegRouter, RoutingContext, retime_route, route_leg
 from cruise.weather.sampling import graph_weather
 from cruise.weather.snapshot import SnapshotError
 from tests.constants import LEGS
@@ -193,3 +193,28 @@ def test_comfort_is_split_out_of_the_cost(router, cm, scen, sea_graph):
     assert r.comfort_eur == pytest.approx(1000.0 * r.exposure_h)
     fuel_part = r.fuel_t * (cm2.fuel_eur_per_t + cm2.cf_fuel * cm2.eua_eur * KW["ets_factor"])
     assert r.cost_eur - r.comfort_eur == pytest.approx(fuel_part)
+
+
+@pytest.mark.unit
+def test_retime_at_its_own_hours_is_the_same_route(router, calm_gw, cm, calm):
+    r = retime_route(router, calm_gw, cm, calm, **KW)
+    assert r.path == calm.path and np.allclose(r.node_hours, calm.node_hours, rtol=1e-12)
+    for f in ("nm", "eta_h", "fuel_t", "cost_eur", "max_hs_m", "exposure_h"):
+        assert getattr(r, f) == pytest.approx(getattr(calm, f), rel=1e-12)
+
+
+@pytest.mark.unit
+def test_retime_reads_the_weather_at_the_new_hours(router, cm, scen, sea_graph, calm, mid, h_mid):
+    lat, lon = sea_graph.lat[mid], sea_graph.lon[mid]
+    during = with_storm(scen["calm"], lat, lon, 30.0, hours=range(int(h_mid) - 3, int(h_mid) + 4))
+    gw = graph_weather(sea_graph, during, 40.0)
+    hit = retime_route(router, gw, cm, calm, **KW)
+    late = retime_route(router, gw, cm, calm, **{**KW, "t_dep_h": 12.0})
+    assert hit.max_hs_m == 7.0 and not hit.within_limits
+    assert late.max_hs_m == 0.0 and late.within_limits and late.node_hours[0] == 12.0
+
+
+@pytest.mark.unit
+def test_retime_rejects_a_zero_speed(router, calm_gw, cm, calm):
+    with pytest.raises(ValueError, match="v_kn"):
+        retime_route(router, calm_gw, cm, calm, **{**KW, "v_kn": 0.0})

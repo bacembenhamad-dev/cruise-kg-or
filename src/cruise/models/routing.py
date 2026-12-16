@@ -192,6 +192,67 @@ def _route_totals(
     }
 
 
+def _check_inputs(t_dep_h: float, v_kn: float, h_max_m: float, w_max_kn: float) -> None:
+    if not np.isfinite(t_dep_h):
+        raise ValueError(f"t_dep_h must be finite, got {t_dep_h}")
+    if not (np.isfinite(v_kn) and v_kn > 0):
+        raise ValueError(f"v_kn must be finite and > 0, got {v_kn}")
+    if not (np.isfinite(h_max_m) and h_max_m > 0):
+        raise ValueError(f"h_max_m must be finite and > 0, got {h_max_m}")
+    if not (np.isfinite(w_max_kn) and w_max_kn > 0):
+        raise ValueError(f"w_max_kn must be finite and > 0, got {w_max_kn}")
+
+
+def _leg_route(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    a: str,
+    b: str,
+    path: list[int],
+    node_hours: np.ndarray,
+    *,
+    passes: int,
+    converged: bool,
+    t_dep_h: float,
+    v_kn: float,
+    ets_factor: float,
+    h_max_m: float,
+    w_max_kn: float,
+) -> LegRoute:
+    """Weather, totals and limits of the path `path` passed at `node_hours` (one per node)."""
+    g = router.graph
+    arcs = np.array([router.arc_id[uv] for uv in zip(path[:-1], path[1:], strict=True)])
+    rt, rh = router.tails[arcs], router.heads[arcs]
+    hs, wind, outside = arc_weather(gw, rt, rh, node_hours[:-1])
+    if outside.any():
+        raise SnapshotError(
+            f"route {a} -> {b} passes hour {node_hours[:-1][outside][0]:.2f} from T0, outside "
+            f"the weather window of scenario {gw.snap.scenario_id} ({_window(gw.snap)})"
+        )
+    nm = router.arc_nm[arcs]
+    total_nm = float(nm.sum())
+    totals = _route_totals(cm, nm, router.compliant[arcs], hs, wind, v_kn, ets_factor)
+    return LegRoute(
+        a=a,
+        b=b,
+        path=tuple(path),
+        line=LineString(np.column_stack([g.lon[path], g.lat[path]])),
+        nm=total_nm,
+        t_dep_h=t_dep_h,
+        v_kn=v_kn,
+        node_hours=node_hours,
+        eta_h=t_dep_h + total_nm / v_kn,
+        **totals,
+        arc_nm=nm,
+        arc_hs=hs,
+        arc_compliant=router.compliant[arcs],
+        passes=passes,
+        converged=converged,
+        within_limits=bool(totals["max_hs_m"] <= h_max_m and totals["max_wind_kn"] <= w_max_kn),
+    )
+
+
 def route_leg(
     router: LegRouter,
     gw: GraphWeather,
@@ -233,14 +294,7 @@ def route_leg(
     """
     if a == b:
         raise ValueError(f"a leg needs two different ports, got {a} -> {b}")
-    if not np.isfinite(t_dep_h):
-        raise ValueError(f"t_dep_h must be finite, got {t_dep_h}")
-    if not (np.isfinite(v_kn) and v_kn > 0):
-        raise ValueError(f"v_kn must be finite and > 0, got {v_kn}")
-    if not (np.isfinite(h_max_m) and h_max_m > 0):
-        raise ValueError(f"h_max_m must be finite and > 0, got {h_max_m}")
-    if not (np.isfinite(w_max_kn) and w_max_kn > 0):
-        raise ValueError(f"w_max_kn must be finite and > 0, got {w_max_kn}")
+    _check_inputs(t_dep_h, v_kn, h_max_m, w_max_kn)
     if max_passes < 1:
         raise ValueError(f"max_passes must be >= 1, got {max_passes}")
 
@@ -279,32 +333,62 @@ def route_leg(
             break
         tau = np.where(np.isfinite(s), real, tau)
 
-    hs, wind, outside = arc_weather(gw, rt, rh, real[rt])
-    if outside.any():
-        raise SnapshotError(
-            f"route {a} -> {b} passes hour {real[rt][outside][0]:.2f} from T0, outside the "
-            f"weather window of scenario {sid} ({_window(gw.snap)})"
-        )
-    nm = router.arc_nm[arcs]
-    total_nm = float(nm.sum())
-    totals = _route_totals(cm, nm, router.compliant[arcs], hs, wind, v_kn, ets_factor)
-    return LegRoute(
-        a=a,
-        b=b,
-        path=tuple(path),
-        line=LineString(np.column_stack([g.lon[path], g.lat[path]])),
-        nm=total_nm,
-        t_dep_h=t_dep_h,
-        v_kn=v_kn,
-        node_hours=real[path],
-        eta_h=t_dep_h + total_nm / v_kn,
-        **totals,
-        arc_nm=nm,
-        arc_hs=hs,
-        arc_compliant=router.compliant[arcs],
+    return _leg_route(
+        router,
+        gw,
+        cm,
+        a,
+        b,
+        path,
+        real[path],
         passes=p,
         converged=converged,
-        within_limits=bool(totals["max_hs_m"] <= h_max_m and totals["max_wind_kn"] <= w_max_kn),
+        t_dep_h=t_dep_h,
+        v_kn=v_kn,
+        ets_factor=ets_factor,
+        h_max_m=h_max_m,
+        w_max_kn=w_max_kn,
+    )
+
+
+def retime_route(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    route: LegRoute,
+    *,
+    t_dep_h: float,
+    v_kn: float,
+    ets_factor: float,
+    h_max_m: float,
+    w_max_kn: float,
+) -> LegRoute:
+    """The path of `route` flown at a new departure hour and speed: node hours are `t_dep_h`
+    plus the nm along the path over `v_kn`, and weather and totals are re-read at those hours
+    as in `route_leg`. `passes` and `converged` are copied from `route`.
+
+    Raises:
+        ValueError: a non-finite `t_dep_h`, a `v_kn`, `h_max_m` or `w_max_kn` not finite and > 0.
+        SnapshotError: a route arc's hour is outside the weather window.
+    """
+    _check_inputs(t_dep_h, v_kn, h_max_m, w_max_kn)
+    arcs = [router.arc_id[uv] for uv in zip(route.path[:-1], route.path[1:], strict=True)]
+    node_hours = t_dep_h + np.concatenate([[0.0], np.cumsum(router.arc_nm[arcs])]) / v_kn
+    return _leg_route(
+        router,
+        gw,
+        cm,
+        route.a,
+        route.b,
+        list(route.path),
+        node_hours,
+        passes=route.passes,
+        converged=route.converged,
+        t_dep_h=t_dep_h,
+        v_kn=v_kn,
+        ets_factor=ets_factor,
+        h_max_m=h_max_m,
+        w_max_kn=w_max_kn,
     )
 
 
