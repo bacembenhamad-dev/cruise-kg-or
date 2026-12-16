@@ -166,6 +166,8 @@ def simplex(
             return _not_optimal(INFEASIBLE, n, m_ub, m_eq, tab.pivots, 0)
         keep = np.ones(m, dtype=bool)
         for r in np.flatnonzero(is_art[tab.basis]):
+            # Level 0 (D6): a leftover below the tolerance must not reach the entering variable.
+            t[r, -1] = 0.0
             nonzero = np.flatnonzero(~is_art & (np.abs(t[r, :-1]) > tol))
             if nonzero.size:
                 tab.pivot(r, nonzero[0])

@@ -67,6 +67,45 @@ def test_redundant_equality_row_is_dropped():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("a_eq", "b_eq"),
+    [([[1, 0], [1, -1e-8]], [1, 1 + 5e-8]), ([[1, 0], [1, -0.001]], [1e4, 1e4 + 5e-4])],
+)
+def test_artificial_left_within_the_phase_one_tolerance_leaves_at_zero(a_eq, b_eq):
+    # x1 = b1 forces x2 < 0: infeasible, yet Phase I ends within D6's tolerance. Either
+    # status is acceptable; an "optimal" x below zero is not.
+    res = simplex([1, 1], a_eq=a_eq, b_eq=b_eq)
+    if res.status != INFEASIBLE:
+        assert res.status == OPTIMAL and (res.x >= -1e-9).all()
+        assert res.fun >= b_eq[0] - 1e-9  # x1 = b1 and x2 >= 0
+        assert np.abs(np.dot(a_eq, res.x) - b_eq).max() <= 1e-7 * max(1.0, max(b_eq))
+
+
+@pytest.mark.unit
+def test_zero_level_artificial_is_pivoted_out_like_highs():
+    # min x1 + 2 x2 - x3  s.c. x1 + x2 + x3 = 1, x1 + x2 = 1: Phase I ends with an artificial
+    # basic at 0 in a row where x3 is nonzero, so it is pivoted out, not dropped.
+    c, a_eq, b_eq = [1, 2, -1], [[1, 1, 1], [1, 1, 0]], [1, 1]
+    res = simplex(c, a_eq=a_eq, b_eq=b_eq)
+    hi = linprog(c, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
+    assert res.status == OPTIMAL and res.fun == pytest.approx(hi.fun, abs=1e-9)
+    assert res.x == pytest.approx(hi.x, abs=1e-9)
+    assert res.marginals_eq == pytest.approx(hi.eqlin.marginals, abs=1e-9)  # [-1, 2]
+
+
+@pytest.mark.unit
+def test_negated_rows_give_the_highs_duals():
+    # min 2 x1 + 3 x2  s.c. x1 + x2 >= 2 (as -x1 - x2 <= -2), x1 - x2 = 1 (as -x1 + x2 = -1).
+    # x = (1.5, 0.5) is non-degenerate, so the duals are unique: y_ub = -2.5, y_eq = 0.5 [C].
+    c, a_ub, b_ub, a_eq, b_eq = [2, 3], [[-1, -1]], [-2], [[-1, 1]], [-1]
+    res = simplex(c, a_ub, b_ub, a_eq, b_eq)
+    hi = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
+    assert res.status == OPTIMAL and res.x == pytest.approx([1.5, 0.5])
+    assert res.marginals_ub == pytest.approx(hi.ineqlin.marginals, abs=1e-9)
+    assert res.marginals_eq == pytest.approx(hi.eqlin.marginals, abs=1e-9)
+
+
+@pytest.mark.unit
 def test_input_shapes_are_checked():
     with pytest.raises(ValueError):
         simplex([1, 1], [[1, 1, 1]], [1])
