@@ -181,6 +181,46 @@ def calm_plan(router, calm_gw, cm, published_legs, params):
 
 
 @pytest.fixture(scope="session")
+def settings(params):
+    """The M2 settings from the seed parameters, config and ship."""
+    from cruise.config import load_config
+    from cruise.data.fleet import load_ship
+    from cruise.models.schedule import m2_settings
+
+    return m2_settings(params, load_config(), load_ship())
+
+
+@pytest.fixture(scope="session")
+def calm_rec(calm_plan, params, settings):
+    """The run record of the calm-weather plan."""
+    from cruise.models.m2_lp import value_of_hour
+    from cruise.models.runs import params_hash, run_id, run_params, run_record
+
+    p = run_params(
+        settings,
+        scenario_id="calm",
+        egcs="hybrid",
+        h_max_m=5.0,
+        w_max_kn=45.0,
+        eua_eur=calm_plan.problem.eua_eur,
+        ashore_min_h=None,
+    )
+    return run_record(
+        kind="optimised",
+        run_id=run_id("MSC-MERAVIGLIA-2026-07-20", "optimised", "m2_calm"),
+        scenario_id="calm",
+        params=p,
+        params_hash=params_hash(p, params, "abc"),
+        problem=calm_plan.problem,
+        schedule=calm_plan.schedule,
+        cost=calm_plan.optimised,
+        routes=calm_plan.routes,
+        duals=value_of_hour(calm_plan.problem, calm_plan.schedule),
+        converged=calm_plan.converged,
+    )
+
+
+@pytest.fixture(scope="session")
 def mistral_42_plan(router, sea_graph, scen, cm, published_legs, params):
     """The fixed point on the Mistral rejeu at H_max 4.2 m, where leg 1's route changes."""
     from cruise.config import load_config
