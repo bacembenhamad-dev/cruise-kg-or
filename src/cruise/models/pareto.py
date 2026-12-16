@@ -1,16 +1,20 @@
 """ε-constraint Pareto front of cost vs hours ashore: one M2-PL solve per ε, each point with
 its exact cost and its dual slope (EUR per extra hour ashore), and the routes re-timed to it."""
 
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
 
 from cruise.models.arc_cost import CostModel
+from cruise.models.dijkstra import NoRoute
 from cruise.models.m2_lp import (
     HourValue,
     Schedule,
     ScheduleCost,
+    ScheduleInfeasible,
     ScheduleProblem,
     ashore_value,
     evaluate_schedule,
@@ -18,6 +22,7 @@ from cruise.models.m2_lp import (
     solve_schedule,
 )
 from cruise.models.routing import LegRoute, LegRouter, retime_route
+from cruise.models.schedule import CruisePlan
 from cruise.weather.sampling import GraphWeather
 
 PARETO_COLUMNS = [
@@ -127,3 +132,78 @@ def pareto_table(points: list[ParetoPoint], routes: list[list[LegRoute]]) -> pd.
         for p, rs in zip(points, routes, strict=True)
     ]
     return pd.DataFrame(rows, columns=PARETO_COLUMNS)
+
+
+COMFORT_COLUMNS = [
+    "Hs max autorisée (m)",
+    "Hs max rencontrée (m)",
+    "Heures au-dessus de H_comf",
+    "Coût total (€)",
+    "Écart au moins contraint (€)",
+    "Convergé",
+    "Statut",
+]
+
+
+@dataclass(frozen=True, eq=False)
+class ComfortPoint:
+    """The M1 <-> M2 plan at one allowed maximum wave height, or why there is none."""
+
+    h_max_m: float
+    plan: CruisePlan | None
+    failure: str | None  # French reason when `plan` is None
+
+
+def comfort_front(
+    plan_at: Callable[[float], CruisePlan], h_values: Sequence[float]
+) -> list[ComfortPoint]:
+    """Run `plan_at(h)` for each allowed maximum Hs, from the largest to the smallest.
+
+    A value with no M1 route or no feasible schedule yields a point with `plan=None` and a
+    French `failure`.
+
+    Raises:
+        ValueError: a value is not finite and > 0, or values repeat.
+    """
+    if any(not math.isfinite(h) or h <= 0 for h in h_values):
+        raise ValueError("h_values must be finite and > 0")
+    if len(set(h_values)) != len(h_values):
+        raise ValueError("h_values must not contain duplicates")
+    points = []
+    for h in sorted(h_values, reverse=True):
+        try:
+            points.append(ComfortPoint(float(h), plan_at(h), None))
+        except NoRoute as exc:
+            points.append(ComfortPoint(float(h), None, f"aucune route M1 : {exc}"))
+        except ScheduleInfeasible as exc:
+            points.append(ComfortPoint(float(h), None, f"aucun horaire : {exc}"))
+    return points
+
+
+def comfort_table(points: list[ComfortPoint]) -> pd.DataFrame:
+    """One row per point; rows without a plan have NaN numbers and the failure as status.
+
+    "Écart" is relative to the first point that has a plan.
+    """
+    base_eur = next((p.plan.optimised.total_eur for p in points if p.plan is not None), np.nan)
+    rows = []
+    for p in points:
+        if p.plan is None:
+            hs = hours = total = gap = np.nan
+        else:
+            hs = float(np.fmax.reduce([r.max_hs_m for r in p.plan.routes]))
+            hours = float(sum(r.exposure_h for r in p.plan.routes))
+            total = p.plan.optimised.total_eur
+            gap = total - base_eur
+        rows.append(
+            {
+                "Hs max autorisée (m)": p.h_max_m,
+                "Hs max rencontrée (m)": hs,
+                "Heures au-dessus de H_comf": hours,
+                "Coût total (€)": total,
+                "Écart au moins contraint (€)": gap,
+                "Convergé": p.plan is not None and p.plan.converged,
+                "Statut": "ok" if p.plan is not None else p.failure,
+            }
+        )
+    return pd.DataFrame(rows, columns=COMFORT_COLUMNS)

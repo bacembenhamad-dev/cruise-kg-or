@@ -1,9 +1,19 @@
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
+from cruise.models.dijkstra import NoRoute
 from cruise.models.m2_lp import evaluate_schedule, solve_schedule
-from cruise.models.pareto import PARETO_COLUMNS, pareto_front, pareto_table, retime_routes
+from cruise.models.pareto import (
+    COMFORT_COLUMNS,
+    PARETO_COLUMNS,
+    comfort_front,
+    comfort_table,
+    pareto_front,
+    pareto_table,
+    retime_routes,
+)
 from tests.synthetic import THREE, between_one_sided, toy_problem
 
 TOY = dict(nms=[190.0, 480.0, 200.0], ets=[1.0, 0.5, 1.0], pub=THREE)
@@ -60,3 +70,31 @@ def test_calm_cruise_front_and_table(calm_plan, router, calm_gw, cm):
     t = pareto_table(front, routes)
     assert list(t.columns) == PARETO_COLUMNS and len(t) == 6
     assert t["Écart au moins cher (€)"].iloc[0] == 0.0 and t["Dans les limites"].all()
+
+
+@pytest.mark.unit
+def test_comfort_front_reports_the_values_without_a_plan(calm_plan):
+    def plan_at(h):
+        if h < 4.0:
+            raise NoRoute("x")
+        return calm_plan
+
+    pts = comfort_front(plan_at, [3.5, 5.0, 4.0])
+    assert [p.h_max_m for p in pts] == [5.0, 4.0, 3.5]
+    assert pts[2].plan is None and pts[2].failure == "aucune route M1 : x"
+    t = comfort_table(pts)
+    assert list(t.columns) == COMFORT_COLUMNS and list(t["Statut"]) == [
+        "ok",
+        "ok",
+        "aucune route M1 : x",
+    ]
+    assert t["Écart au moins contraint (€)"].iloc[1] == 0.0 and np.isnan(
+        t["Coût total (€)"].iloc[2]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [[5.0, 0.0], [5.0, float("nan")], [5.0, 5.0]])
+def test_comfort_front_rejects_bad_values(calm_plan, bad):
+    with pytest.raises(ValueError):
+        comfort_front(lambda h: calm_plan, bad)
