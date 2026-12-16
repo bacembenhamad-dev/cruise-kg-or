@@ -3,12 +3,31 @@
 Tables keep full precision; round for printing with `m1._printable`.
 """
 
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 import numpy as np
 import pandas as pd
 
 from cruise.models.m1 import _printable, leg_warnings
-from cruise.models.m2_lp import active_duals, value_of_hour
+from cruise.models.m2_lp import HourValue, active_duals, value_of_hour
 from cruise.models.schedule import CruisePlan, M2Settings
+
+if TYPE_CHECKING:
+    from cruise.data.distances import DistanceMatrix
+    from cruise.data.fleet import PortCall
+    from cruise.data.seed_files import Param
+    from cruise.data.zones import Zone
+    from cruise.models.arc_cost import CostModel
+    from cruise.models.economics import CallEconomics
+    from cruise.models.legs import LegSpec
+    from cruise.models.routing import LegRouter, RoutingContext
+    from cruise.weather.sampling import GraphWeather
+    from cruise.weather.snapshot import WeatherSnapshot
 
 LEG_COLUMNS = [
     "Leg",
@@ -165,13 +184,19 @@ def m2_totals_table(plan: CruisePlan) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=TOTAL_COLUMNS)
 
 
-def hour_value_table(plan: CruisePlan, ports: list[str]) -> pd.DataFrame:
+def hour_value_table(
+    plan: CruisePlan, ports: list[str], values: list[HourValue] | None = None
+) -> pd.DataFrame:
     """Value of an hour: the stays and the cruise end, then every binding window or speed row.
 
     Differences are `HourValue.plus_eur_per_h` and `minus_eur_per_h` unchanged (NaN where the
-    re-solve is infeasible); each row's sense is documented on `HourValue`.
+    re-solve is infeasible); each row's sense is documented on `HourValue`. `values` defaults to
+    `value_of_hour + active_duals`; pass them when the caller already computed them.
     """
-    values = value_of_hour(plan.problem, plan.schedule) + active_duals(plan.problem, plan.schedule)
+    if values is None:
+        values = value_of_hour(plan.problem, plan.schedule) + active_duals(
+            plan.problem, plan.schedule
+        )
     rows = [
         [row_label(v.row, ports), v.dual_eur_per_h, v.plus_eur_per_h, v.minus_eur_per_h]
         for v in values
@@ -235,15 +260,39 @@ def m2_warnings(plan: CruisePlan, h_max_m: float, w_max_kn: float) -> list[str]:
     return lines + leg_warnings(plan.legs, plan.routes, h_max_m, w_max_kn)
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Print the M1 run header, plan the cruise on a scenario (M1 <-> M2 fixed point), then print
-    the M2 header, the four tables (the legend under the value of an hour) and the warnings, and
-    write outputs/<stem>_{legs,calls,totals,duals}.csv.
+@dataclass(frozen=True, eq=False)
+class M2Context:
+    """Everything the M2 CLIs share: parsed arguments, config, the plan inputs and the zones."""
 
-    Exits with status 1 when M1 finds no route for a leg or when no schedule respects the
-    windows; neither is a proof that the cruise is infeasible.
-    """
-    import sys
+    args: argparse.Namespace
+    cfg: dict
+    params: dict[str, Param]
+    snap: WeatherSnapshot
+    h_max_m: float
+    w_max_kn: float
+    egcs_default: str
+    calls: list[PortCall]
+    legs: list[LegSpec]
+    dm: DistanceMatrix
+    ets: dict[int, float]
+    stays: list[CallEconomics]
+    settings: M2Settings
+    router: LegRouter
+    gw: GraphWeather
+    cm: CostModel
+    zones: dict[str, Zone]
+    ctx: RoutingContext
+    ports: list[str]
+
+
+def m2_context(
+    argv: list[str] | None,
+    prog: str,
+    description: str,
+    add_args: Callable[[argparse.ArgumentParser], None] | None = None,
+) -> M2Context:
+    """Parse the M2 command line and load everything a plan needs (config, seed, graph, KG rules,
+    weather). `add_args` may add CLI-specific arguments to the parser before parsing."""
     from pathlib import Path
 
     from cruise.config import load_config
@@ -255,13 +304,11 @@ def main(argv: list[str] | None = None) -> None:
     from cruise.kg.driver import get_driver
     from cruise.kg.queries import berth_rules, leg_ets_factors, routing_rules
     from cruise.models.arc_cost import cost_model
-    from cruise.models.dijkstra import NoRoute
     from cruise.models.economics import call_economics
     from cruise.models.legs import ets_by_leg, itinerary_legs
-    from cruise.models.m1 import _parser, output_stem, run_header
-    from cruise.models.m2_lp import ScheduleInfeasible
+    from cruise.models.m1 import _parser
     from cruise.models.routing import LegRouter, routing_context
-    from cruise.models.schedule import m2_settings, plan_cruise
+    from cruise.models.schedule import m2_settings
     from cruise.weather.sampling import graph_weather
     from cruise.weather.snapshot import load_scenarios
 
@@ -270,8 +317,10 @@ def main(argv: list[str] | None = None) -> None:
     snaps = load_scenarios()
     egcs_default = cfg["routing"]["egcs_mode"]
     parser = _parser(sorted(snaps), params["h_safe_m"].value, egcs_default, map_hour=False)
-    parser.prog = "python -m cruise.models.m2"
-    parser.description = "Horaire M2-PL : routes M1 et horaire optimal de la croisière."
+    parser.prog = prog
+    parser.description = description
+    if add_args is not None:
+        add_args(parser)
     args = parser.parse_args(argv)
     h_max = params["h_safe_m"].value if args.h_max is None else args.h_max
     w_max = params["w_safe_kn"].value
@@ -289,28 +338,66 @@ def main(argv: list[str] | None = None) -> None:
         berths = berth_rules(driver, cfg["itinerary"]["id"], cfg["itinerary"]["year"])
     finally:
         driver.close()
-    ets = ets_by_leg(ets_df, legs)
     ctx = routing_context(rules, zones)
     cm = cost_model(params, args.egcs)
-    stays = call_economics(cm, berths, calls, settings.p_hotel_mw, settings.shore_power_ports)
-    router = LegRouter(graph, ctx)
     snap = snaps[args.scenario]
-    gw = graph_weather(graph, snap, cfg["routing"]["weather_max_nm"])
-    print("\n".join(run_header(snap, h_max, w_max, args.egcs, ctx)))
+    return M2Context(
+        args=args,
+        cfg=cfg,
+        params=params,
+        snap=snap,
+        h_max_m=h_max,
+        w_max_kn=w_max,
+        egcs_default=egcs_default,
+        calls=calls,
+        legs=legs,
+        dm=dm,
+        ets=ets_by_leg(ets_df, legs),
+        stays=call_economics(cm, berths, calls, settings.p_hotel_mw, settings.shore_power_ports),
+        settings=settings,
+        router=LegRouter(graph, ctx),
+        gw=graph_weather(graph, snap, cfg["routing"]["weather_max_nm"]),
+        cm=cm,
+        zones=zones,
+        ctx=ctx,
+        ports=[c.port_id for c in calls],
+    )
+
+
+def plan_with(c: M2Context, h_max_m: float) -> CruisePlan:
+    """The M1 <-> M2 fixed point of the context at the Hs limit `h_max_m`.
+
+    Raises:
+        NoRoute: when M1 finds no route for a leg.
+        ScheduleInfeasible: when no schedule respects the windows.
+    """
+    from cruise.models.schedule import plan_cruise
+
+    return plan_cruise(
+        c.router,
+        c.gw,
+        c.cm,
+        c.legs,
+        c.dm,
+        c.ets,
+        c.stays,
+        c.settings,
+        h_max_m=h_max_m,
+        w_max_kn=c.w_max_kn,
+        m1_passes=c.cfg["routing"]["max_passes"],
+    )
+
+
+def plan_or_exit(c: M2Context, h_max_m: float) -> CruisePlan:
+    """`plan_with`, but a French message and exit status 1 on `NoRoute` or `ScheduleInfeasible`
+    (neither is a proof that the cruise is infeasible)."""
+    import sys
+
+    from cruise.models.dijkstra import NoRoute
+    from cruise.models.m2_lp import ScheduleInfeasible
+
     try:
-        plan = plan_cruise(
-            router,
-            gw,
-            cm,
-            legs,
-            dm,
-            ets,
-            stays,
-            settings,
-            h_max_m=h_max,
-            w_max_kn=w_max,
-            m1_passes=cfg["routing"]["max_passes"],
-        )
+        return plan_with(c, h_max_m)
     except NoRoute as exc:
         print(f"Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : {exc}")
         sys.exit(1)
@@ -318,23 +405,94 @@ def main(argv: list[str] | None = None) -> None:
         print(f"M2 : aucun horaire ne respecte les fenêtres : {exc}")
         sys.exit(1)
 
-    ports = [c.port_id for c in calls]
+
+def _add_save(parser: argparse.ArgumentParser) -> None:
+    """The `--save` flag of the M2 CLI."""
+    parser.add_argument(
+        "--save", action="store_true", help="enregistrer le run dans le graphe de connaissances"
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Print the M1 run header, plan the cruise on a scenario (M1 <-> M2 fixed point), then print
+    the M2 header, the four tables (the legend under the value of an hour) and the warnings, and
+    write outputs/<stem>_{legs,calls,totals,duals}.csv. With `--save`, also store the run in the
+    knowledge graph.
+
+    Exits with status 1 when M1 finds no route for a leg or when no schedule respects the
+    windows; neither is a proof that the cruise is infeasible.
+    """
+    from pathlib import Path
+
+    from cruise.models.m1 import output_stem, run_header
+
+    c = m2_context(
+        argv,
+        "python -m cruise.models.m2",
+        "Horaire M2-PL : routes M1 et horaire optimal de la croisière.",
+        _add_save,
+    )
+    args = c.args
+    print("\n".join(run_header(c.snap, c.h_max_m, c.w_max_kn, args.egcs, c.ctx)))
+    plan = plan_or_exit(c, c.h_max_m)
+
+    values = value_of_hour(plan.problem, plan.schedule) + active_duals(plan.problem, plan.schedule)
     tables = {
         "legs": m2_legs_table(plan),
         "calls": m2_calls_table(plan),
         "totals": m2_totals_table(plan),
-        "duals": hour_value_table(plan, ports),
+        "duals": hour_value_table(plan, c.ports, values),
     }
-    print("\n".join(m2_header(plan, settings) + printed_tables(tables)))
-    for line in m2_warnings(plan, h_max, w_max):
+    print("\n".join(m2_header(plan, c.settings) + printed_tables(tables)))
+    for line in m2_warnings(plan, c.h_max_m, c.w_max_kn):
         print(line)
     out_dir = Path("outputs")
     out_dir.mkdir(exist_ok=True)
-    stem = output_stem(args.scenario, args.h_max, args.egcs, egcs_default, prefix="m2")
+    stem = output_stem(args.scenario, args.h_max, args.egcs, c.egcs_default, prefix="m2")
     for name, df in tables.items():
         csv = out_dir / f"{stem}_{name}.csv"
         df.to_csv(csv, index=False)
         print(csv)
+    if args.save:
+        _save_run(c, plan, values, stem)
+
+
+def _save_run(c: M2Context, plan: CruisePlan, values: list[HourValue], stem: str) -> None:
+    """Build the run record of `plan` and store it in the knowledge graph."""
+    from cruise.data.fleet import load_ship
+    from cruise.kg.driver import get_driver
+    from cruise.kg.runs import save_run
+    from cruise.models.runs import params_hash, run_id, run_params, run_record
+
+    args = c.args
+    p = run_params(
+        c.settings,
+        scenario_id=args.scenario,
+        egcs=args.egcs,
+        h_max_m=c.h_max_m,
+        w_max_kn=c.w_max_kn,
+        eua_eur=plan.problem.eua_eur,
+        ashore_min_h=None,
+    )
+    rec = run_record(
+        kind="optimised",
+        run_id=run_id(c.cfg["itinerary"]["id"], "optimised", stem),
+        scenario_id=args.scenario,
+        params=p,
+        params_hash=params_hash(p, c.params, c.snap.manifest["fields_sha256"]),
+        problem=plan.problem,
+        schedule=plan.schedule,
+        cost=plan.optimised,
+        routes=plan.routes,
+        duals=values,
+        converged=plan.converged,
+    )
+    driver = get_driver()
+    try:
+        save_run(driver, rec, load_ship().imo, c.zones)
+    finally:
+        driver.close()
+    print(f"Run enregistré dans le graphe : {rec.run_id}")
 
 
 if __name__ == "__main__":

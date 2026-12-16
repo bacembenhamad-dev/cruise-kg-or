@@ -66,7 +66,7 @@ def _leg_row(rec: RunRecord, leg: LegRecord, zones: dict[str, Zone]) -> dict:
     return row | {k: _none(getattr(leg, k)) for k in LEG_FLOATS}
 
 
-def _save(tx: ManagedTransaction, rec: RunRecord, imo: str, zones: dict[str, Zone]) -> None:
+def _save(tx: ManagedTransaction, rec: RunRecord, imo: int, zones: dict[str, Zone]) -> None:
     existing = tx.run("MATCH (r:Route {id: $id}) RETURN r.run AS run", id=rec.run_id).data()
     if any(not r["run"] for r in existing):
         raise ValueError(f"refus d'écraser la route publiée {rec.run_id}")
@@ -121,7 +121,7 @@ def _save(tx: ManagedTransaction, rec: RunRecord, imo: str, zones: dict[str, Zon
     )
 
 
-def save_run(driver: Driver, rec: RunRecord, imo: str, zones: dict[str, Zone]) -> None:
+def save_run(driver: Driver, rec: RunRecord, imo: int, zones: dict[str, Zone]) -> None:
     """Write a run to the graph in one transaction, replacing an earlier run with the same id.
 
     Raises:

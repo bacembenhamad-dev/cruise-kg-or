@@ -250,3 +250,49 @@ def test_m2_main_rejects_map_hour():
     with pytest.raises(SystemExit) as exc:
         main(["calm", "--map-hour", "9"])
     assert exc.value.code == 2
+
+
+def _main_with_plan(monkeypatch, plan, argv):
+    """Run m2.main with the knowledge graph faked and plan_cruise returning `plan`; return the
+    list of (record, imo) given to a faked save_run. CSVs are not written."""
+    import pandas as pd
+
+    from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
+
+    class _Driver:
+        def close(self):
+            pass
+
+    ets = pd.DataFrame(
+        [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)],
+        columns=["seq", "dep", "arr", "ets_factor"],
+    )
+    saved = []
+    monkeypatch.setattr("cruise.kg.driver.get_driver", _Driver)
+    monkeypatch.setattr("cruise.kg.queries.leg_ets_factors", lambda *a: ets)
+    monkeypatch.setattr("cruise.kg.queries.routing_rules", lambda *a: KG_RULES)
+    monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
+    monkeypatch.setattr("cruise.models.schedule.plan_cruise", lambda *a, **k: plan)
+    monkeypatch.setattr(
+        "cruise.kg.runs.save_run", lambda driver, rec, imo, zones: saved.append((rec, imo))
+    )
+    monkeypatch.setattr(pd.DataFrame, "to_csv", lambda *a, **k: None)
+    main(argv)
+    return saved
+
+
+@pytest.mark.unit
+def test_main_save_writes_the_run(monkeypatch, capsys, calm_plan):
+    saved = _main_with_plan(monkeypatch, calm_plan, ["calm", "--save"])
+    rid = "MSC-MERAVIGLIA-2026-07-20:optimised:m2_calm"
+    assert len(saved) == 1
+    rec, imo = saved[0]
+    assert rec.run_id == rid and rec.kind == "optimised"
+    assert rec.scenario_id == "calm" and isinstance(imo, int)
+    assert f"Run enregistré dans le graphe : {rid}" in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_main_without_save_writes_nothing(monkeypatch, capsys, calm_plan):
+    assert _main_with_plan(monkeypatch, calm_plan, ["calm"]) == []
+    assert "Run enregistré" not in capsys.readouterr().out
