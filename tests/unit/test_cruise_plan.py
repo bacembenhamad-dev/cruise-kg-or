@@ -125,7 +125,7 @@ def test_infeasible_schedule_names_the_fixed_point_pass(
     """At 12 kn leg 1 (188 nm) cannot reach BCN within its 14 h window."""
     settings = dataclasses.replace(m2_settings(params, load_config(), load_ship()), v_max_kn=12.0)
     with pytest.raises(
-        ScheduleInfeasible, match=r"^passe 1 du point fixe M1 ↔ M2 : leg 1 \(MRS -> BCN\)"
+        ScheduleInfeasible, match=r"^passe 1 du point fixe M1 ↔ M2 : trajet 1 \(MRS → BCN\)"
     ) as err:
         _plan(router, calm_gw, cm, published_legs, settings)
     assert isinstance(err.value.__cause__, ScheduleInfeasible)

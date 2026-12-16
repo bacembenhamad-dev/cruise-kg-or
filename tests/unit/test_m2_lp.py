@@ -7,6 +7,7 @@ from cruise.models.economics import fuel_t_per_h
 from cruise.models.m2_lp import (
     ScheduleInfeasible,
     evaluate_schedule,
+    schedule_conflict,
     schedule_problem,
     solve_schedule,
     tangent_points,
@@ -140,14 +141,14 @@ def test_point_windows_reproduce_the_published_schedule(cm):
 @pytest.mark.unit
 def test_unreachable_window_raises_naming_the_leg(cm):
     prob = toy_problem(cm, (400.0, 487.0, 188.0), ETS3, THREE)  # 400/21.8 = 18.3 h > 14 h
-    with pytest.raises(ScheduleInfeasible, match=r"leg 1 \(P0 -> P1\)"):
+    with pytest.raises(ScheduleInfeasible, match=r"trajet 1 \(P0 → P1\)"):
         solve_schedule(prob)
 
 
 @pytest.mark.unit
 def test_window_too_long_for_v_min_raises_naming_the_leg(cm):
     prob = toy_problem(cm, (189.0, 300.0, 188.0), ETS3, THREE)  # 300/10 = 30 h < 37 h
-    with pytest.raises(ScheduleInfeasible, match=r"leg 2 \(P1 -> P2\)"):
+    with pytest.raises(ScheduleInfeasible, match=r"trajet 2 \(P1 → P2\)"):
         solve_schedule(prob)
 
 
@@ -155,7 +156,7 @@ def test_window_too_long_for_v_min_raises_naming_the_leg(cm):
 def test_jointly_infeasible_windows_raise_from_highs(cm):
     prob = toy_problem(cm, NMS3, ETS3, THREE)
     long_stay = dataclasses.replace(prob, min_stay_h=np.array([30.0, 10.0]))  # D_1 - A_1 <= 12
-    with pytest.raises(ScheduleInfeasible, match="HiGHS"):
+    with pytest.raises(ScheduleInfeasible, match="horaires incompatibles"):
         solve_schedule(long_stay)
 
 
@@ -241,3 +242,17 @@ def test_replaced_problem_is_revalidated(cm):
         dataclasses.replace(prob, min_stay_h=np.array([2.0]))
     with pytest.raises(ValueError):
         dataclasses.replace(prob, tangents=1)
+
+
+@pytest.mark.unit
+def test_joint_window_conflict_is_named(cm):
+    prob = toy_problem(cm, [190.0, 480.0, 200.0], [1.0, 0.5, 1.0], THREE)
+    assert schedule_conflict(prob) is None
+    bad = dataclasses.replace(prob, min_stay_h=np.array([13.0, 10.0]))  # call 1: at most 12 h
+    c = schedule_conflict(bad)
+    assert c.events[0] == "T0" and set(c.events) == {"T0", "départ P1", "arrivée P1"}
+    assert c.deficit_h == pytest.approx(1.0, abs=1e-9)
+    with pytest.raises(
+        ScheduleInfeasible, match=r"^horaires incompatibles le long de T0 → .* : il manque 1\.00 h"
+    ):
+        solve_schedule(bad)

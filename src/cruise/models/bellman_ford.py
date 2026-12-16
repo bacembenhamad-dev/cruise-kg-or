@@ -6,7 +6,12 @@ import numpy as np
 
 
 class NegativeCycle(ValueError):
-    """Raised when an absorbing circuit (negative total weight) is reachable from the source."""
+    """Raised when an absorbing circuit (negative total weight) is reachable from the source.
+
+    `cycle` lists the circuit's nodes in arc order, each once; the last connects back to the first.
+    """
+
+    cycle: list[int]
 
 
 def bellman_ford(
@@ -49,5 +54,11 @@ def bellman_ford(
             node = improved
             for _ in range(n):
                 node = int(pred[node])
-            raise NegativeCycle(f"absorbing cycle reachable from {source}, through node {node}")
+            cycle, cur = [node], int(pred[node])
+            while cur != node:
+                cycle.append(cur)
+                cur = int(pred[cur])
+            exc = NegativeCycle(f"absorbing cycle reachable from {source}, through node {node}")
+            exc.cycle = cycle[::-1]  # the walk follows pred, against the arcs
+            raise exc
     return pi, pred

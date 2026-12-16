@@ -62,3 +62,14 @@ def test_bellman_ford_predecessors_and_unreached():
     pi, pred = bellman_ford(2, [], 0)
     assert np.isinf(pi[1])
     assert pred[1] == -1
+
+
+@pytest.mark.unit
+def test_negative_cycle_reports_its_nodes():
+    arcs = [(0, 1, 1.0), (1, 2, -3.0), (2, 1, 1.0), (2, 3, 1.0)]
+    with pytest.raises(NegativeCycle) as exc:
+        bellman_ford(4, arcs, 0)
+    cyc = exc.value.cycle
+    w = {(u, v): c for u, v, c in arcs}
+    pairs = list(zip(cyc, cyc[1:] + cyc[:1]))
+    assert set(cyc) == {1, 2} and all(p in w for p in pairs) and sum(w[p] for p in pairs) < 0

@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from scipy.optimize import linprog
 
+from cruise.models.bellman_ford import NegativeCycle, bellman_ford
 from cruise.models.economics import CallEconomics, FuelMix, LegEconomics
 
 _EPS_H = 1e-9  # slack of the per-leg pre-check, far below HiGHS's feasibility tolerance
@@ -261,14 +262,85 @@ def _check_legs(prob: ScheduleProblem) -> None:
         fastest, slowest = leg.nm / v_max, leg.nm / prob.v_min_kn
         if fastest > longest + _EPS_H:
             raise ScheduleInfeasible(
-                f"leg {k} ({leg.a} -> {leg.b}): {leg.nm:.1f} nm need {fastest:.2f} h at "
-                f"{v_max:g} kn, its windows allow at most {longest:.2f} h"
+                f"trajet {k} ({leg.a} → {leg.b}) : {leg.nm:.1f} nm demandent {fastest:.2f} h à "
+                f"{v_max:g} kn, ses fenêtres en laissent au plus {longest:.2f} h"
             )
         if slowest < shortest - _EPS_H:
             raise ScheduleInfeasible(
-                f"leg {k} ({leg.a} -> {leg.b}): {leg.nm:.1f} nm take at most {slowest:.2f} h at "
-                f"{prob.v_min_kn:g} kn, its windows force at least {shortest:.2f} h"
+                f"trajet {k} ({leg.a} → {leg.b}) : {leg.nm:.1f} nm prennent au plus "
+                f"{slowest:.2f} h à {prob.v_min_kn:g} kn, ses fenêtres en imposent au moins "
+                f"{shortest:.2f} h"
             )
+
+
+@dataclass(frozen=True)
+class ScheduleConflict:
+    """A chain of schedule events whose constraints cannot all hold: `events` in order (the last
+    constrains the first), `deficit_h` the hours missing to close the chain."""
+
+    events: tuple[str, ...]
+    deficit_h: float
+
+    def message(self) -> str:
+        """The conflict in French, for ScheduleInfeasible."""
+        return (
+            f"horaires incompatibles le long de {' → '.join(self.events)} : "
+            f"il manque {self.deficit_h:.2f} h "
+            "(fenêtres, escales minimales, vitesses limites et fin de croisière)"
+        )
+
+
+def schedule_conflict(prob: ScheduleProblem) -> ScheduleConflict | None:
+    """The absorbing circuit of the difference constraints of M2-PL, None when they are feasible.
+
+    Every row but the tangents reads x_v − x_u <= w, an arc (u, v, w) of a graph on T0, the
+    departures D_k and the arrivals A_k (course Ch8): the windows have a solution iff that graph
+    has no negative circuit, which Bellman-Ford finds from a super-source. Each weight gets
+    _EPS_H of slack so that a circuit of exact zero is not absorbing.
+    """
+    m = len(prob.legs)
+    t0, src = 0, 2 * m + 1
+
+    def dep(k: int) -> int:  # D_k, k = 0..m-1
+        return 1 + k
+
+    def arr(k: int) -> int:  # A_k, k = 1..m
+        return m + k
+
+    labels = {t0: "T0"}
+    for k in range(m):
+        labels[dep(k)] = f"départ {prob.legs[k].a}"
+        labels[arr(k + 1)] = f"arrivée {prob.legs[k].b}"
+    raw = [
+        (t0, dep(0), prob.dep0_h),
+        (dep(0), t0, -prob.dep0_h),
+        (t0, arr(m), prob.t_end_h),
+        (arr(m), t0, -prob.t_end_h),
+    ]
+    for k, leg in enumerate(prob.legs, start=1):
+        raw.append((arr(k), dep(k - 1), -leg.nm / prob.v_max_kn[k - 1]))
+        raw.append((dep(k - 1), arr(k), leg.nm / prob.v_min_kn))
+    for i in range(1, m):
+        raw += [
+            (t0, arr(i), prob.arr_hi_h[i - 1]),
+            (arr(i), t0, -prob.arr_lo_h[i - 1]),
+            (t0, dep(i), prob.dep_hi_h[i - 1]),
+            (dep(i), t0, -prob.dep_lo_h[i - 1]),
+            (dep(i), arr(i), -prob.min_stay_h[i - 1]),
+        ]
+    w = {(u, v): float(c) for u, v, c in raw}  # parallel arcs cannot occur: one row per pair
+    arcs = [(u, v, c + _EPS_H) for (u, v), c in w.items()]
+    arcs += [(src, v, 0.0) for v in range(src)]
+    try:
+        bellman_ford(src + 1, arcs, src)
+    except NegativeCycle as exc:
+        cyc = list(exc.cycle)
+        if t0 in cyc:
+            r = cyc.index(t0)
+            cyc = cyc[r:] + cyc[:r]
+        deficit = -sum(w[p] for p in zip(cyc, cyc[1:] + cyc[:1]))
+        return ScheduleConflict(tuple(labels[v] for v in cyc), float(deficit))
+    return None
 
 
 class _Rows:
@@ -401,7 +473,10 @@ def _solve(
     res = linprog(c, A_ub=a_ub, b_ub=b_ub, A_eq=a_eq, b_eq=b_eq, bounds=(0, None), method="highs")
     solve_s = time.perf_counter() - t0
     if res.status == 2:
-        raise ScheduleInfeasible(f"HiGHS: {res.message}")
+        conflict = schedule_conflict(prob)
+        if conflict is not None:
+            raise ScheduleInfeasible(conflict.message())
+        raise ScheduleInfeasible(f"HiGHS : {res.message}")
     if res.status != 0:
         raise RuntimeError(f"HiGHS status {res.status}: {res.message}")
 
