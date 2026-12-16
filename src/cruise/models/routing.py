@@ -266,8 +266,8 @@ def route_leg(
                     f"window of scenario {sid} ({_window(gw.snap)}); NoRoute cannot be decided"
                 )
             raise NoRoute(
-                f"no route {a} -> {b} in scenario {sid} with Hs <= {h_max_m} m "
-                f"and wind <= {w_max_kn} kn (pass {p})"
+                f"aucune route {a} → {b} dans le scénario {sid} avec Hs ≤ {h_max_m} m "
+                f"et vent ≤ {w_max_kn} kn (passe M1 {p})"
             )
         s = _tree_nm(router, pred, ia)
         path = _pred_path(pred, ia, ib)

@@ -170,14 +170,17 @@ def _printable(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _parser(scenarios: list[str], h_safe_m: float, egcs_default: str) -> argparse.ArgumentParser:
+def _parser(
+    scenarios: list[str], h_safe_m: float, egcs_default: str, map_hour: bool = True
+) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m cruise.models.m1", description=DESCRIPTION)
     p.add_argument("scenario", choices=scenarios, help="scénario météo gelé")
     p.add_argument(
         "--h-max", type=float, default=None, help=f"Hs max d'un arc en m (défaut {h_safe_m:g})"
     )
     p.add_argument("--egcs", choices=EGCS_MODES, default=egcs_default, help="mode du scrubber")
-    p.add_argument("--map-hour", type=float, default=None, help="heure T0+h de la carte Hs")
+    if map_hour:
+        p.add_argument("--map-hour", type=float, default=None, help="heure T0+h de la carte Hs")
     return p
 
 

@@ -242,3 +242,10 @@ def test_main_prints_the_run_header_before_an_exit(monkeypatch, capsys, kind, le
     assert lines[0].startswith("Scénario mistral_2025_03 : ")
     assert lines[1].startswith("Limites : Hs ≤ 3.5 m")
     assert lines[-1] == lead + "x"
+
+
+@pytest.mark.unit
+def test_m2_main_rejects_map_hour():
+    with pytest.raises(SystemExit) as exc:
+        main(["calm", "--map-hour", "9"])
+    assert exc.value.code == 2

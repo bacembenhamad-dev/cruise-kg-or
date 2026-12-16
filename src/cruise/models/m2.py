@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None) -> None:
     params = load_parameters()
     snaps = load_scenarios()
     egcs_default = cfg["routing"]["egcs_mode"]
-    parser = _parser(sorted(snaps), params["h_safe_m"].value, egcs_default)
+    parser = _parser(sorted(snaps), params["h_safe_m"].value, egcs_default, map_hour=False)
     parser.prog = "python -m cruise.models.m2"
     parser.description = "Horaire M2-PL : routes M1 et horaire optimal de la croisière."
     args = parser.parse_args(argv)

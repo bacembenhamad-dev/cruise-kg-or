@@ -100,7 +100,9 @@ def test_no_route_names_the_fixed_point_pass(router, sea_graph, scen, cm, publis
     gw = graph_weather(sea_graph, scen["mistral_2025_03"], 40.0)
     settings = m2_settings(params, load_config(), load_ship())
     stays = call_economics(cm, BERTH_2026, load_itinerary(), settings.p_hotel_mw)
-    with pytest.raises(NoRoute, match=r"^passe 1 : no route MRS -> BCN") as err:
+    with pytest.raises(
+        NoRoute, match=r"^passe 1 du point fixe M1 ↔ M2 : aucune route MRS → BCN"
+    ) as err:
         plan_cruise(
             router,
             gw,
@@ -122,6 +124,8 @@ def test_infeasible_schedule_names_the_fixed_point_pass(
 ):
     """At 12 kn leg 1 (188 nm) cannot reach BCN within its 14 h window."""
     settings = dataclasses.replace(m2_settings(params, load_config(), load_ship()), v_max_kn=12.0)
-    with pytest.raises(ScheduleInfeasible, match=r"^passe 1 : leg 1 \(MRS -> BCN\)") as err:
+    with pytest.raises(
+        ScheduleInfeasible, match=r"^passe 1 du point fixe M1 ↔ M2 : leg 1 \(MRS -> BCN\)"
+    ) as err:
         _plan(router, calm_gw, cm, published_legs, settings)
     assert isinstance(err.value.__cause__, ScheduleInfeasible)

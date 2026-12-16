@@ -15,7 +15,7 @@ from cruise.models.m2_lp import (
     solve_schedule,
     value_of_hour,
 )
-from cruise.models.schedule import m2_settings
+from cruise.models.schedule import M2Settings, m2_settings
 from tests.synthetic import between_one_sided
 
 
@@ -101,3 +101,37 @@ def test_zero_tolerance_gives_the_published_cruise(calm_inputs):
     sched = solve_schedule(schedule_problem(**{**calm_inputs, "window_tol_h": 0.0}))
     np.testing.assert_allclose(sched.dep_h, calm_inputs["pub_dep_h"], atol=1e-6)
     np.testing.assert_allclose(sched.arr_h, calm_inputs["pub_arr_h"], atol=1e-6)
+
+
+VALID = M2Settings(
+    window_tol_h=1.0,
+    v_min_kn=10.0,
+    v_max_kn=21.8,
+    p_hotel_mw=12.0,
+    tangents=12,
+    refine_tangents=True,
+    max_passes=3,
+    tol_h=0.25,
+    shore_power_ports=(),
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("window_tol_h", -1.0),
+        ("window_tol_h", float("nan")),
+        ("v_min_kn", 0.0),
+        ("v_min_kn", 30.0),
+        ("tangents", 1),
+        ("refine_tangents", "yes"),
+        ("max_passes", 0),
+        ("tol_h", 0.0),
+        ("p_hotel_mw", 0.0),
+        ("p_hotel_mw", float("nan")),
+    ],
+)
+def test_settings_reject_bad_values(field, value):
+    with pytest.raises(ValueError, match=field.split("_kn")[0]):
+        dataclasses.replace(VALID, **{field: value})

@@ -78,7 +78,11 @@ def test_weather_is_read_at_passage_time(router, cm, scen, sea_graph, calm, mid,
 @pytest.mark.unit
 def test_storm_everywhere_raises_no_route(router, cm, scen, sea_graph):
     wall = with_storm(scen["calm"], 40.0, 8.0, radius_nm=1e5)
-    with pytest.raises(NoRoute, match=r"MRS.*BCN.*calm.*5\.0.*45"):
+    with pytest.raises(
+        NoRoute,
+        match=r"^aucune route MRS → BCN dans le scénario calm avec "
+        r"Hs ≤ 5\.0 m et vent ≤ 45\.0 kn \(passe M1 1\)$",
+    ):
         route_leg(router, graph_weather(sea_graph, wall, 40.0), cm, "MRS", "BCN", **KW)
 
 

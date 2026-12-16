@@ -39,16 +39,40 @@ class M2Settings:
     tol_h: float
     shore_power_ports: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        """Validate every field, so `dataclasses.replace` is checked too.
+
+        Raises:
+            ValueError: unless the tolerance is finite and >= 0, 0 < v_min < v_max,
+                p_hotel_mw is finite and > 0, tangents is an int >= 2, refine_tangents is a
+                bool, max_passes >= 1 and tol_h is finite and > 0.
+        """
+        if not (math.isfinite(self.window_tol_h) and self.window_tol_h >= 0.0):
+            raise ValueError(f"window_tol_h {self.window_tol_h} must be finite and >= 0")
+        if not (0.0 < self.v_min_kn < self.v_max_kn):
+            raise ValueError(f"need 0 < v_min ({self.v_min_kn}) < v_max ({self.v_max_kn})")
+        if not (math.isfinite(self.p_hotel_mw) and self.p_hotel_mw > 0.0):
+            raise ValueError(f"p_hotel_mw {self.p_hotel_mw} must be finite and > 0")
+        if not isinstance(self.tangents, int) or isinstance(self.tangents, bool):
+            raise ValueError(f"tangents {self.tangents!r} must be an int")
+        if self.tangents < 2:
+            raise ValueError(f"tangents {self.tangents} must be >= 2")
+        if not isinstance(self.refine_tangents, bool):
+            raise ValueError(f"refine_tangents {self.refine_tangents!r} must be true or false")
+        if self.max_passes < 1:
+            raise ValueError(f"max_passes {self.max_passes} must be >= 1")
+        if not (math.isfinite(self.tol_h) and self.tol_h > 0.0):
+            raise ValueError(f"tol_h {self.tol_h} must be finite and > 0")
+
 
 def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
     """Build the M2 settings; `v_max_kn` is the ship's service speed.
 
     Raises:
-        ValueError: unless the tolerance is finite and >= 0, 0 < v_min < v_max, tangents >= 2,
-            refine_tangents is a bool, max_passes >= 1 and tol_h > 0.
+        ValueError: from `M2Settings` when a value is out of range.
     """
     sch = cfg["schedule"]
-    s = M2Settings(
+    return M2Settings(
         window_tol_h=float(params["window_tol_h"].value),
         v_min_kn=float(params["v_min_kn"].value),
         v_max_kn=float(ship.v_service_kn),
@@ -59,19 +83,6 @@ def m2_settings(params: dict[str, Param], cfg: dict, ship: Ship) -> M2Settings:
         tol_h=float(sch["tol_h"]),
         shore_power_ports=tuple(sch.get("shore_power_ports") or ()),
     )
-    if not (math.isfinite(s.window_tol_h) and s.window_tol_h >= 0.0):
-        raise ValueError(f"window_tol_h {s.window_tol_h} must be finite and >= 0")
-    if not (0.0 < s.v_min_kn < s.v_max_kn):
-        raise ValueError(f"need 0 < v_min ({s.v_min_kn}) < v_max ({s.v_max_kn})")
-    if s.tangents < 2:
-        raise ValueError(f"tangents {s.tangents} must be >= 2")
-    if not isinstance(s.refine_tangents, bool):
-        raise ValueError(f"refine_tangents {s.refine_tangents!r} must be true or false")
-    if s.max_passes < 1:
-        raise ValueError(f"max_passes {s.max_passes} must be >= 1")
-    if not (math.isfinite(s.tol_h) and s.tol_h > 0.0):
-        raise ValueError(f"tol_h {s.tol_h} must be finite and > 0")
-    return s
 
 
 @dataclass(frozen=True, eq=False)
@@ -119,7 +130,8 @@ def plan_cruise(
     `converged` False.
 
     Raises:
-        NoRoute, ScheduleInfeasible: from M1 and M2, the message prefixed with "passe {j} : ",
+        NoRoute, ScheduleInfeasible: from M1 and M2, the message prefixed with
+            "passe {j} du point fixe M1 ↔ M2 : ",
             the fixed-point pass that raised it.
         SnapshotError: propagated from M1.
     """
@@ -140,7 +152,7 @@ def plan_cruise(
                 max_passes=m1_passes,
             )
         except NoRoute as exc:
-            raise NoRoute(f"passe {j} : {exc}") from exc
+            raise NoRoute(f"passe {j} du point fixe M1 ↔ M2 : {exc}") from exc
         econ = [
             leg_economics(cm, r, leg.seq, ets[leg.seq], settings.p_hotel_mw)
             for r, leg in zip(routes, cur_legs, strict=True)
@@ -160,7 +172,7 @@ def plan_cruise(
         try:
             sched = solve_schedule(prob)
         except ScheduleInfeasible as exc:
-            raise ScheduleInfeasible(f"passe {j} : {exc}") from exc
+            raise ScheduleInfeasible(f"passe {j} du point fixe M1 ↔ M2 : {exc}") from exc
         cur = np.concatenate([sched.dep_h, sched.arr_h])
         eta = np.array([r.eta_h for r in routes])
         shift = float(max(np.max(np.abs(cur - prev)), np.max(np.abs(eta - sched.arr_h))))
