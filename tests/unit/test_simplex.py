@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 from scipy.optimize import linprog
 
-from cruise.models.course_lps import Q10, Q11
-from cruise.models.simplex import INFEASIBLE, OPTIMAL, UNBOUNDED, simplex
+from cruise.models.course_lps import Q10, Q11, Q21
+from cruise.models.simplex import INFEASIBLE, OPTIMAL, UNBOUNDED, SimplexCycle, simplex
 
 
 @pytest.mark.unit
@@ -113,3 +113,19 @@ def test_input_shapes_are_checked():
         simplex([1, 1], [[1, 1]], [1, 2])
     with pytest.raises(ValueError):
         simplex([1, 1], rule="steepest")
+
+
+@pytest.mark.unit
+def test_dantzig_cycles_on_beale():
+    with pytest.raises(SimplexCycle) as e:
+        simplex(*Q21.min_form(), rule="dantzig")
+    assert (e.value.first, e.value.pivots) == (0, 6)  # Série Q21: 6 pivots back to the start
+    assert str(e.value) == "le simplexe cycle : la base du pivot 0 revient au pivot 6"
+
+
+@pytest.mark.unit
+def test_bland_solves_beale_like_highs():
+    c, a, b = Q21.min_form()
+    res = simplex(c, a, b)
+    hi = linprog(c, A_ub=a, b_ub=b, bounds=(0, None), method="highs")
+    assert res.status == OPTIMAL and res.fun == pytest.approx(hi.fun, abs=1e-9)

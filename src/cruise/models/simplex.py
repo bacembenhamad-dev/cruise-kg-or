@@ -36,6 +36,18 @@ class SimplexResult:
     pivots_phase2: int
 
 
+class SimplexCycle(Exception):
+    """A basis came back within one phase: the rule cycles.
+
+    `first` and `pivots` are the running pivot counts (both phases on one counter) when the
+    basis was first seen and when it returned.
+    """
+
+    def __init__(self, first: int, pivots: int) -> None:
+        super().__init__(f"le simplexe cycle : la base du pivot {first} revient au pivot {pivots}")
+        self.first, self.pivots = first, pivots
+
+
 class _Tableau:
     """Constraint rows then the cost row (reduced costs, -z in the rhs); the rhs is last."""
 
@@ -54,7 +66,11 @@ class _Tableau:
         self.pivots += 1
 
     def optimise(self, allowed: np.ndarray, rule: str, tol: float) -> bool:
-        """Pivot until no `allowed` column has a reduced cost < -tol; False when unbounded."""
+        """Pivot until no `allowed` column has a reduced cost < -tol; False when unbounded.
+
+        Raises SimplexCycle when a basis of this phase comes back.
+        """
+        seen = {tuple(sorted(self.basis.tolist())): self.pivots}
         while True:
             d = self.t[-1, :-1]
             entering = np.flatnonzero(allowed & (d < -tol))
@@ -68,6 +84,10 @@ class _Tableau:
             ratios = np.maximum(self.t[rows, -1], 0.0) / col[rows]
             tied = rows[ratios <= ratios.min() + tol]
             self.pivot(tied[np.argmin(self.basis[tied])], j)
+            key = tuple(sorted(self.basis.tolist()))
+            if key in seen:
+                raise SimplexCycle(seen[key], self.pivots)
+            seen[key] = self.pivots
 
 
 def _block(
