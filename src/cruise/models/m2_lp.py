@@ -431,6 +431,27 @@ def _lp(prob: ScheduleProblem, taus: tuple[np.ndarray, ...]) -> tuple[np.ndarray
     return c, eq, ub
 
 
+@dataclass(frozen=True, eq=False)
+class LpMatrices:
+    """The M2-PL LP in the form min c·x, a_ub x <= b_ub, a_eq x = b_eq, x >= 0, rows named."""
+
+    c: np.ndarray
+    a_ub: np.ndarray
+    b_ub: np.ndarray
+    a_eq: np.ndarray
+    b_eq: np.ndarray
+    ub_names: tuple[str, ...]
+    eq_names: tuple[str, ...]
+
+
+def lp_matrices(prob: ScheduleProblem, taus: tuple[np.ndarray, ...]) -> LpMatrices:
+    """The LP of `prob` on the tangents `taus`, no rhs shift: what `_solve` hands to HiGHS."""
+    c, eq, ub = _lp(prob, taus)
+    a_eq, b_eq = eq.matrix({})
+    a_ub, b_ub = ub.matrix({})
+    return LpMatrices(c, a_ub, b_ub, a_eq, b_eq, tuple(ub.names), tuple(eq.names))
+
+
 def solve_schedule(prob: ScheduleProblem, taus: tuple[np.ndarray, ...] | None = None) -> Schedule:
     """Cheapest schedule of `prob` on the tangent fuel curve (spec §4 M2-PL), by HiGHS.
 
