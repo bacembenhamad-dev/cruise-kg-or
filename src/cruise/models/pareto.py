@@ -1,9 +1,19 @@
 """ε-constraint Pareto front of cost vs hours ashore: one M2-PL solve per ε, each point with
-its exact cost and its dual slope (EUR per extra hour ashore), and the routes re-timed to it."""
+its exact cost and its dual slope (EUR per extra hour ashore), and the routes re-timed to it.
+The comfort front re-plans the cruise at each allowed maximum Hs.
 
+python -m cruise.models.pareto <scenario> [--h-max M] [--egcs MODE] [--points N] [--comfort]
+[--save]
+"""
+
+from __future__ import annotations
+
+import argparse
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -24,6 +34,9 @@ from cruise.models.m2_lp import (
 from cruise.models.routing import LegRoute, LegRouter, retime_route
 from cruise.models.schedule import CruisePlan
 from cruise.weather.sampling import GraphWeather
+
+if TYPE_CHECKING:
+    from cruise.models.m2 import M2Context
 
 PARETO_COLUMNS = [
     "ε (h à terre)",
@@ -207,3 +220,146 @@ def comfort_table(points: list[ComfortPoint]) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows, columns=COMFORT_COLUMNS)
+
+
+OUT_DIR = Path("outputs")
+FRONT_TITLE = "Front ε : coût total vs heures à terre (routes du plan de base, re-chronométrées)"
+COMFORT_TITLE = (
+    "Front confort : coût total vs Hs max autorisée (point fixe M1 ↔ M2 complet à chaque valeur)"
+)
+
+
+def _points(text: str) -> int:
+    """argparse type of `--points`: an integer >= 2."""
+    try:
+        n = int(text)
+    except ValueError:
+        n = None
+    if n is None or n < 2:
+        raise argparse.ArgumentTypeError(f"entier ≥ 2 attendu, reçu {text!r}")
+    return n
+
+
+def _add_args(parser: argparse.ArgumentParser) -> None:
+    """The Pareto CLI's own arguments, added to the M2 parser."""
+    parser.add_argument(
+        "--points",
+        type=_points,
+        default=None,
+        help="nombre de points du front ε, au moins 2 (défaut : pareto.points de la config)",
+    )
+    parser.add_argument(
+        "--comfort",
+        action="store_true",
+        help="calculer aussi le front confort (Hs max autorisée : pareto.comfort_h_max_m)",
+    )
+    parser.add_argument(
+        "--save",
+        action="store_true",
+        help="enregistrer chaque point dans le graphe de connaissances",
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Plan the base (M1 <-> M2 fixed point) and print the run and M2 headers, then the ε front
+    of total cost vs hours ashore on the base routes re-timed at each point and, with
+    `--comfort`, the comfort front (the full fixed point at each H_max of
+    `pareto.comfort_h_max_m`). Writes outputs/<stem>_front.csv (and <stem>_comfort.csv).
+
+    With `--save`, stores each front point (kind "pareto") and each comfort plan (kind
+    "optimised", the id `m2 --h-max H --save` gives) in the knowledge graph.
+
+    Exits with status 1 when the base plan fails, as the m2 CLI, or when the graph refuses a run.
+    """
+    from cruise.models.m1 import output_stem, run_header
+    from cruise.models.m2 import m2_context, m2_header, plan_or_exit, plan_with, printed_tables
+
+    c = m2_context(
+        argv,
+        "python -m cruise.models.pareto",
+        "Fronts de Pareto : coût total vs heures à terre (ε) et vs Hs max autorisée (confort).",
+        _add_args,
+    )
+    args = c.args
+    print("\n".join(run_header(c.snap, c.h_max_m, c.w_max_kn, args.egcs, c.ctx)))
+    base = plan_or_exit(c, c.h_max_m)
+    print("\n".join(m2_header(base, c.settings)))
+
+    points = c.cfg["pareto"]["points"] if args.points is None else args.points
+    front = pareto_front(base.problem, base.schedule, points)
+    routes = [
+        retime_routes(
+            c.router,
+            c.gw,
+            c.cm,
+            p.problem,
+            base.routes,
+            p.schedule,
+            h_max_m=c.h_max_m,
+            w_max_kn=c.w_max_kn,
+        )
+        for p in front
+    ]
+    tables = {"front": pareto_table(front, routes)}
+    print("\n".join([FRONT_TITLE, *printed_tables({"front": tables["front"]})]))
+    comfort: list[ComfortPoint] = []
+    if args.comfort:
+        comfort = comfort_front(lambda h: plan_with(c, h), c.cfg["pareto"]["comfort_h_max_m"])
+        tables["comfort"] = comfort_table(comfort)
+        print("\n".join([COMFORT_TITLE, *printed_tables({"comfort": tables["comfort"]})]))
+
+    OUT_DIR.mkdir(exist_ok=True)
+    stem = output_stem(args.scenario, args.h_max, args.egcs, c.egcs_default, prefix="pareto")
+    for name, df in tables.items():
+        csv = OUT_DIR / f"{stem}_{name}.csv"
+        df.to_csv(csv, index=False)
+        print(csv)
+    if args.save:
+        _save_fronts(c, base, front, routes, comfort)
+
+
+def _save_fronts(
+    c: M2Context,
+    base: CruisePlan,
+    front: list[ParetoPoint],
+    routes: list[list[LegRoute]],
+    comfort: list[ComfortPoint],
+) -> None:
+    """Store each front point (kind "pareto", id of the base's m2 stem plus `:epsNN.NN`) and
+    each comfort plan (kind "optimised", m2 stem at its H_max, none at H_safe)."""
+    from cruise.models.m1 import output_stem
+    from cruise.models.m2 import m2_record, plan_record, save_runs
+    from cruise.models.m2_lp import active_duals, value_of_hour
+
+    args = c.args
+
+    def m2_stem(h_max: float | None) -> str:
+        return output_stem(args.scenario, h_max, args.egcs, c.egcs_default, prefix="m2")
+
+    recs = [
+        m2_record(
+            c,
+            kind="pareto",
+            stem=m2_stem(args.h_max),
+            h_max_m=c.h_max_m,
+            problem=p.problem,
+            schedule=p.schedule,
+            cost=p.cost,
+            routes=rs,
+            duals=value_of_hour(p.problem, p.schedule) + active_duals(p.problem, p.schedule),
+            converged=base.converged,
+            epsilon_h=p.epsilon_h,
+        )
+        for p, rs in zip(front, routes, strict=True)
+    ]
+    h_safe = c.params["h_safe_m"].value
+    recs += [
+        plan_record(c, p.plan, m2_stem(None if p.h_max_m == h_safe else p.h_max_m), p.h_max_m)
+        for p in comfort
+        if p.plan is not None
+    ]
+    save_runs(c, recs)
+
+
+if __name__ == "__main__":
+    main()

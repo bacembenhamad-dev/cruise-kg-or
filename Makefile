@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int check-clean seed weather map route schedule compare shell
+.PHONY: build up down lock lint format test test-int check-clean seed weather map route schedule pareto compare shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -47,6 +47,9 @@ route:      ## M1 routes: make route SCENARIO=mistral_2025_03 ARGS="--map-hour 9
 
 schedule:   ## M2 schedule: make schedule SCENARIO=calm ARGS="--egcs open_loop"
 	$(RUN) dev uv run python -m cruise.models.m2 $(SCENARIO) $(ARGS)
+
+pareto:       ## Pareto fronts: make pareto SCENARIO=calm ARGS="--comfort --save"
+	$(RUN) dev uv run python -m cruise.models.pareto $(SCENARIO) $(ARGS)
 
 compare:      ## compare two saved runs: make compare ARGS="<run_a> <run_b>" (or ARGS=--list)
 	$(RUN) dev uv run python -m cruise.models.compare $(ARGS)

@@ -58,3 +58,7 @@ schedule:
   max_passes: 3           # M1 <-> M2 fixed point (spec §3)
   tol_h: 0.25             # stop when no hour moves by 15 min or more (spec §3)
   shore_power_ports: []   # shore power at these berths in July 2026 not verified (assumed none)
+
+pareto:
+  points: 11                           # epsilon points of the hours-ashore front (spec §6)
+  comfort_h_max_m: [5.0, 4.5, 4.0, 3.5]  # H_max grid of the comfort front [H] company policy

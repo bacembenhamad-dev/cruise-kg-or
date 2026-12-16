@@ -25,7 +25,9 @@ if TYPE_CHECKING:
     from cruise.models.arc_cost import CostModel
     from cruise.models.economics import CallEconomics
     from cruise.models.legs import LegSpec
-    from cruise.models.routing import LegRouter, RoutingContext
+    from cruise.models.m2_lp import Schedule, ScheduleCost, ScheduleProblem
+    from cruise.models.routing import LegRoute, LegRouter, RoutingContext
+    from cruise.models.runs import RunRecord
     from cruise.weather.sampling import GraphWeather
     from cruise.weather.snapshot import WeatherSnapshot
 
@@ -420,7 +422,8 @@ def main(argv: list[str] | None = None) -> None:
     knowledge graph.
 
     Exits with status 1 when M1 finds no route for a leg or when no schedule respects the
-    windows; neither is a proof that the cruise is infeasible.
+    windows (neither is a proof that the cruise is infeasible), or when the graph refuses the
+    run (`save_runs`).
     """
     from pathlib import Path
 
@@ -454,14 +457,28 @@ def main(argv: list[str] | None = None) -> None:
         df.to_csv(csv, index=False)
         print(csv)
     if args.save:
-        _save_run(c, plan, values, stem)
+        save_runs(c, [plan_record(c, plan, stem, c.h_max_m, values)])
 
 
-def _save_run(c: M2Context, plan: CruisePlan, values: list[HourValue], stem: str) -> None:
-    """Build the run record of `plan` and store it in the knowledge graph."""
-    from cruise.data.fleet import load_ship
-    from cruise.kg.driver import get_driver
-    from cruise.kg.runs import save_run
+def m2_record(
+    c: M2Context,
+    *,
+    kind: str,
+    stem: str,
+    h_max_m: float,
+    problem: ScheduleProblem,
+    schedule: Schedule,
+    cost: ScheduleCost,
+    routes: list[LegRoute],
+    duals: list[HourValue],
+    converged: bool,
+    epsilon_h: float | None = None,
+) -> RunRecord:
+    """Run record of one schedule solved in the context at the Hs limit `h_max_m`.
+
+    The id is `run_id(itinerary, kind, stem, epsilon_h)`; `epsilon_h` is also the run's
+    `ashore_min_h` parameter (None outside the ε front).
+    """
     from cruise.models.runs import params_hash, run_id, run_params, run_record
 
     args = c.args
@@ -469,17 +486,45 @@ def _save_run(c: M2Context, plan: CruisePlan, values: list[HourValue], stem: str
         c.settings,
         scenario_id=args.scenario,
         egcs=args.egcs,
-        h_max_m=c.h_max_m,
+        h_max_m=h_max_m,
         w_max_kn=c.w_max_kn,
-        eua_eur=plan.problem.eua_eur,
-        ashore_min_h=None,
+        eua_eur=problem.eua_eur,
+        ashore_min_h=epsilon_h,
     )
-    rec = run_record(
-        kind="optimised",
-        run_id=run_id(c.cfg["itinerary"]["id"], "optimised", stem),
+    return run_record(
+        kind=kind,
+        run_id=run_id(c.cfg["itinerary"]["id"], kind, stem, epsilon_h),
         scenario_id=args.scenario,
         params=p,
         params_hash=params_hash(p, c.params, c.snap.manifest["fields_sha256"]),
+        problem=problem,
+        schedule=schedule,
+        cost=cost,
+        routes=routes,
+        duals=duals,
+        converged=converged,
+    )
+
+
+def plan_record(
+    c: M2Context,
+    plan: CruisePlan,
+    stem: str,
+    h_max_m: float,
+    values: list[HourValue] | None = None,
+) -> RunRecord:
+    """Run record (kind "optimised") of a fixed-point plan at the Hs limit `h_max_m`. `values`
+    defaults to `value_of_hour + active_duals`; pass them when the caller already computed them.
+    """
+    if values is None:
+        values = value_of_hour(plan.problem, plan.schedule) + active_duals(
+            plan.problem, plan.schedule
+        )
+    return m2_record(
+        c,
+        kind="optimised",
+        stem=stem,
+        h_max_m=h_max_m,
         problem=plan.problem,
         schedule=plan.schedule,
         cost=plan.optimised,
@@ -487,12 +532,33 @@ def _save_run(c: M2Context, plan: CruisePlan, values: list[HourValue], stem: str
         duals=values,
         converged=plan.converged,
     )
+
+
+def save_runs(c: M2Context, recs: list[RunRecord]) -> None:
+    """Store the records in the knowledge graph in order, printing one line per saved run.
+
+    When the graph refuses a record (the id of a published route, or the scenario, ship or a
+    port absent from the graph), prints `save_run`'s French message and exits with status 1;
+    the runs saved before it stay in the graph.
+    """
+    import sys
+
+    from cruise.data.fleet import load_ship
+    from cruise.kg.driver import get_driver
+    from cruise.kg.runs import save_run
+
+    imo = load_ship().imo
     driver = get_driver()
     try:
-        save_run(driver, rec, load_ship().imo, c.zones)
+        for rec in recs:
+            try:
+                save_run(driver, rec, imo, c.zones)
+            except ValueError as exc:
+                print(exc)
+                sys.exit(1)
+            print(f"Run enregistré dans le graphe : {rec.run_id}")
     finally:
         driver.close()
-    print(f"Run enregistré dans le graphe : {rec.run_id}")
 
 
 if __name__ == "__main__":

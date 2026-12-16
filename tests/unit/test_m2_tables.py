@@ -252,9 +252,10 @@ def test_m2_main_rejects_map_hour():
     assert exc.value.code == 2
 
 
-def _main_with_plan(monkeypatch, plan, argv):
+def _main_with_plan(monkeypatch, plan, argv, save_run=None):
     """Run m2.main with the knowledge graph faked and plan_cruise returning `plan`; return the
-    list of (record, imo) given to a faked save_run. CSVs are not written."""
+    list of (record, imo) given to a faked save_run (or to `save_run` when given). CSVs are
+    not written."""
     import pandas as pd
 
     from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
@@ -274,7 +275,8 @@ def _main_with_plan(monkeypatch, plan, argv):
     monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
     monkeypatch.setattr("cruise.models.schedule.plan_cruise", lambda *a, **k: plan)
     monkeypatch.setattr(
-        "cruise.kg.runs.save_run", lambda driver, rec, imo, zones: saved.append((rec, imo))
+        "cruise.kg.runs.save_run",
+        save_run or (lambda driver, rec, imo, zones: saved.append((rec, imo))),
     )
     monkeypatch.setattr(pd.DataFrame, "to_csv", lambda *a, **k: None)
     main(argv)
@@ -296,3 +298,17 @@ def test_main_save_writes_the_run(monkeypatch, capsys, calm_plan):
 def test_main_without_save_writes_nothing(monkeypatch, capsys, calm_plan):
     assert _main_with_plan(monkeypatch, calm_plan, ["calm"]) == []
     assert "Run enregistré" not in capsys.readouterr().out
+
+
+@pytest.mark.unit
+def test_main_save_refused_exits_1(monkeypatch, capsys, calm_plan):
+    msg = "scénario calm ou navire absent du graphe : lancer make seed"
+
+    def refuse(driver, rec, imo, zones):
+        raise ValueError(msg)
+
+    with pytest.raises(SystemExit) as stop:
+        _main_with_plan(monkeypatch, calm_plan, ["calm", "--save"], save_run=refuse)
+    assert stop.value.code == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == msg and "Run enregistré" not in out
