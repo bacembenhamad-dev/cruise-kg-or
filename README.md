@@ -41,7 +41,7 @@ docs/            → design spec and implementation plans
 | `make test` / `make test-int` | Unit / integration tests |
 | `make seed` | Load the seed data into Neo4j |
 | `make route SCENARIO=<id> ARGS="--map-hour 9"` | Routage météo (M1), after `make up` and `make seed` (Q2 ETS factors and Q8 zones come from Neo4j): routes of the itinerary on a frozen scenario, run header + table + `outputs/m1_<id>[_hmax<M>][_<egcs>].csv`; `--h-max M` caps Hs (ε₃), `--egcs` (hybrid or open_loop), `--map-hour H` writes the Hs map with the M1 routes (rejeu des champs 2025, pas la météo de la croisière). M1 is a fixed point of static-weight Dijkstra passes, not a time-dependent optimum (*pas d'optimum global garanti*, spec §3); a NoRoute is not a proof of infeasibility |
-| `make schedule SCENARIO=<id> ARGS="--h-max 4.2 --egcs open_loop"` | Horaire M2-PL, after `make up` and `make seed` (Q2, Q8, Q9 from Neo4j): M1 routes and the LP schedule (fixed point), run header + legs, calls, totals and value-of-hour tables + `outputs/m2_<id>[_hmax<M>][_<egcs>]_{legs,calls,totals,duals}.csv`; NoRoute and "aucun horaire ne respecte les fenêtres" exit 1 and are results, not proofs |
+| `make schedule SCENARIO=<id> ARGS="--h-max 4.2 --egcs open_loop"` | Horaire M2-PL, after `make up` and `make seed` (Q2, Q8, Q9 from Neo4j): M1 routes and the LP schedule (fixed point), run header + legs, calls, totals and value-of-hour tables + `outputs/m2_<id>[_hmax<M>][_<egcs>]_{legs,calls,totals,duals}.csv`; NoRoute and "aucun horaire ne respecte les fenêtres" exit 1 and are results, not proofs; `--save` stores the run in the graph (see P6) |
 | `make pareto SCENARIO=<id> ARGS="--comfort --save"` | Pareto fronts (P6), after `make up` and `make seed`: the M2 base plan, then the ε front of total cost vs hours ashore and, with `--comfort`, the comfort front of total cost vs allowed maximum Hs + `outputs/pareto_<id>[_hmax<M>][_<egcs>]_{front,comfort}.csv`; `--points N` sets the ε points (default `pareto.points`), `--save` stores every point in the graph |
 | `make compare ARGS="<run_a> <run_b>"` | Two saved runs side by side (parameters, totals, legs, value of an hour); `ARGS=--list` lists the saved runs |
 | `make shell` | Bash inside the dev container |
@@ -57,7 +57,7 @@ make compare ARGS="MSC-MERAVIGLIA-2026-07-20:optimised:m2_calm MSC-MERAVIGLIA-20
 
 - **ε front:** one M2-PL solve per ε, from the base plan's hours ashore to the maximum the windows allow, on the base plan's routes re-timed (not re-routed) to each point, with the dual slope in EUR per extra hour ashore.
 - **Comfort front (`--comfort`):** the full M1 ↔ M2 fixed point at each allowed maximum Hs of `pareto.comfort_h_max_m` (5.0, 4.5, 4.0, 3.5 m, an assumed company policy), where a value with no M1 route is reported in its row instead of stopping the run.
-- **Saved runs:** `--save` (on `make pareto` or `make schedule`) stores each run in the knowledge graph as a runtime `Route {run: true}` with its legs: front points as `<itinerary>:pareto:m2_<id>:epsNN.NN`, comfort plans under the id `make schedule ARGS="--h-max H --save"` gives. The graph is the only store of saved runs: `make seed` keeps them, `make test-int` wipes them.
+- **Saved runs:** `--save` (on `make pareto` or `make schedule`) stores each run in the knowledge graph as a runtime `Route {run: true}` with its legs: front points as `<itinerary>:pareto:m2_<id>:epsNN.NN`, comfort plans as `<itinerary>:optimised:m2_<id>[_hmax<H>][_<egcs>]`, with no `_hmax` suffix at H = H_safe (so `--h-max 5 --save` gives `m2_<id>_hmax5`, and the comfort plan at H_safe is the one `make schedule` saves without `--h-max`). The graph is the only store of saved runs: `make seed` keeps them, `make test-int` wipes them.
 - Measured fronts and the calm vs Mistral comparison: `docs/data-quality.md`.
 
 ## Data and attribution
@@ -69,5 +69,5 @@ Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters
 
 ## Notes
 - Host Python virtualenvs are blocked by Windows App Control on this machine, so never `uv run` on the host.
-- `make test-int` wipes the graph (Neo4j Community has a single user database). Everything in it is derived from `seed/`, so `make seed` rebuilds it.
+- `make test-int` wipes the graph (Neo4j Community has a single user database). `make seed` rebuilds everything derived from `seed/` and keeps saved runs, which live only in the graph, but `make test-int` deletes them for good.
 - Design: `docs/superpowers/specs/2026-11-27-cruise-dss-design.md`.

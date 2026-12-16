@@ -312,3 +312,16 @@ def test_main_save_refused_exits_1(monkeypatch, capsys, calm_plan):
     assert stop.value.code == 1
     out = capsys.readouterr().out
     assert out.splitlines()[-1] == msg and "Run enregistré" not in out
+
+
+@pytest.mark.unit
+def test_main_save_gives_the_graph_the_weather_zones_too(monkeypatch, calm_plan):
+    got = []
+    _main_with_plan(
+        monkeypatch,
+        calm_plan,
+        ["calm", "--save"],
+        save_run=lambda driver, rec, imo, zones: got.append(zones),
+    )
+    kinds = {z.kind for z in got[0].values()}
+    assert kinds == {"RegulatoryZone", "WeatherZone"} and "LION" in got[0]

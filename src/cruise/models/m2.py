@@ -264,7 +264,10 @@ def m2_warnings(plan: CruisePlan, h_max_m: float, w_max_kn: float) -> list[str]:
 
 @dataclass(frozen=True, eq=False)
 class M2Context:
-    """Everything the M2 CLIs share: parsed arguments, config, the plan inputs and the zones."""
+    """Everything the M2 CLIs share: parsed arguments, config, the plan inputs and the zones.
+
+    `kg_zones` adds the weather zones and is only for `save_runs`: routing stays on `zones`.
+    """
 
     args: argparse.Namespace
     cfg: dict
@@ -283,6 +286,7 @@ class M2Context:
     gw: GraphWeather
     cm: CostModel
     zones: dict[str, Zone]
+    kg_zones: dict[str, Zone]
     ctx: RoutingContext
     ports: list[str]
 
@@ -302,7 +306,7 @@ def m2_context(
     from cruise.data.fleet import load_itinerary, load_ship
     from cruise.data.sea_graph import load_sea_graph
     from cruise.data.seed_files import load_parameters
-    from cruise.data.zones import load_land, regulatory_zones
+    from cruise.data.zones import load_land, regulatory_zones, weather_zones
     from cruise.kg.driver import get_driver
     from cruise.kg.queries import berth_rules, leg_ets_factors, routing_rules
     from cruise.models.arc_cost import cost_model
@@ -330,7 +334,8 @@ def m2_context(
     graph = load_sea_graph()
     calls = load_itinerary()
     dm = load_distance_matrix()
-    zones = regulatory_zones(Path("seed"), load_land(), tuple(cfg["sea_graph"]["bbox"]))
+    land = load_land()
+    zones = regulatory_zones(Path("seed"), land, tuple(cfg["sea_graph"]["bbox"]))
     legs = itinerary_legs(calls, dm)
     settings = m2_settings(params, cfg, load_ship())
     driver = get_driver()
@@ -361,6 +366,7 @@ def m2_context(
         gw=graph_weather(graph, snap, cfg["routing"]["weather_max_nm"]),
         cm=cm,
         zones=zones,
+        kg_zones={**zones, **weather_zones(Path("seed"), land)},
         ctx=ctx,
         ports=[c.port_id for c in calls],
     )
@@ -552,7 +558,7 @@ def save_runs(c: M2Context, recs: list[RunRecord]) -> None:
     try:
         for rec in recs:
             try:
-                save_run(driver, rec, imo, c.zones)
+                save_run(driver, rec, imo, c.kg_zones)
             except ValueError as exc:
                 print(exc)
                 sys.exit(1)

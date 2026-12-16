@@ -61,15 +61,15 @@ def test_save_twice_changes_nothing(seeded, rec, zones):
 
 
 def test_saved_legs_cross_the_zones(
-    seeded, rec, zones
+    seeded, rec, zones, wzones
 ):  # calm leg 1 MRS-BCN crosses the Gulf of Lion
-    save_run(seeded, rec, load_ship().imo, zones)
+    save_run(seeded, rec, load_ship().imo, {**zones, **wzones})
     rows, _, _ = seeded.execute_query(
-        "MATCH (:Route {id: $id})-[:HAS_LEG]->(:Leg {seq: 1})-[x:CROSSES]->(z) "
-        "RETURN count(x) AS n",
+        "MATCH (:Route {id: $id})-[:HAS_LEG]->(:Leg {seq: 1})-[:CROSSES]->"
+        "(z:WeatherZone {id: 'LION'}) RETURN count(z) AS n",
         id=rec.run_id,
     )
-    assert rows[0]["n"] > 0
+    assert rows[0]["n"] == 1
 
 
 def test_nan_kpis_round_trip(seeded, rec, zones):
