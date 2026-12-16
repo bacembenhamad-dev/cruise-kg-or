@@ -17,6 +17,7 @@ from cruise.models.m2_lp import LpMatrices, lp_matrices
 from cruise.models.simplex import SimplexCycle, SimplexResult, simplex
 
 OUT_DIR = Path("outputs")
+VALUE_TOL = 1e-6  # relative gap on z above which the two solvers disagree
 
 CONCORDANCE_COLUMNS = [
     "Programme",
@@ -73,6 +74,8 @@ def concordance_row(
             status += " (HiGHS en désaccord)"
     else:
         status = STATUS_LABELS["optimal"]
+        if abs(z_hand - z_highs) > VALUE_TOL * max(1.0, abs(z_highs)):
+            status += " (écart hors tolérance)"
     row = {
         "Programme": label,
         "Sens": sense,
@@ -108,9 +111,10 @@ def main(argv: list[str] | None = None) -> None:
     M2 LP of a scenario, the Beale cycle line and the strong-duality line, and write
     outputs/simplex_<stem>.csv.
 
-    Exits with status 1 when the plan fails, as the m2 CLI.
+    Exits with status 1 when the plan fails, as the m2 CLI, and after printing everything when a
+    row disagrees with HiGHS (status mismatch or z out of tolerance).
     """
-    from cruise.models.m1 import output_stem
+    from cruise.models.m1 import output_stem, run_header
     from cruise.models.m2 import m2_context, plan_or_exit
 
     c = m2_context(
@@ -119,6 +123,7 @@ def main(argv: list[str] | None = None) -> None:
         "Simplexe maison contre HiGHS sur les exercices de la Série et le PL de la croisière.",
     )
     args = c.args
+    print("\n".join(run_header(c.snap, c.h_max_m, c.w_max_kn, args.egcs, c.ctx)))
     plan = plan_or_exit(c, c.h_max_m)
     lp = lp_matrices(plan.problem, plan.schedule.taus)
 
@@ -127,6 +132,7 @@ def main(argv: list[str] | None = None) -> None:
         f"M2 {args.scenario} (€)", "min", lp.c, lp.a_ub, lp.b_ub, lp.a_eq, lp.b_eq
     )
     df = pd.DataFrame([*rows, row_m2], columns=CONCORDANCE_COLUMNS)
+    bad = [r["Programme"] for r in (*rows, row_m2) if r["Statut"] not in STATUS_LABELS.values()]
     print(_TITLE)
     print(df.to_string(index=False, formatters=_FORMATS))
     print(beale_cycle_line())
@@ -137,6 +143,9 @@ def main(argv: list[str] | None = None) -> None:
     csv = OUT_DIR / f"{stem}.csv"
     df.to_csv(csv, index=False)
     print(csv)
+    if bad:
+        print(f"Simplexe maison en désaccord avec HiGHS : {', '.join(bad)}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

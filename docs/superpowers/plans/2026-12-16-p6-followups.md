@@ -31,7 +31,7 @@ These are findings from the P6 task reviews and the final whole-branch review th
   - `max_ashore_h` repeats `_solve`'s linprog/status block.
   - `value_of_hour + active_duals` is written four times.
   - The `arc_id` walk is duplicated (`_path_arcs`).
-  - The KG-fake test helper appears in both `test_m2_tables` and `test_pareto`.
+  - ~~The KG-fake test helper appears in both `test_m2_tables` and `test_pareto`.~~ Done in P5b: both use `tests/kg_fakes.py`.
 - **Code tidiness:**
   - `m2.main` hard-codes `Path("outputs")`, while pareto uses `OUT_DIR`.
   - pareto.py has redundant lazy imports.

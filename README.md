@@ -81,6 +81,8 @@ Measured on 2026-12-16 (hybrid scrubber, H_max = 5 m):
 
 (The Q10, Q11 and Q21 rows are from the `calm` run; the `mistral_2025_03` run printed the same values for them, and times within 0.1 ms.) Beale line: `Série 1, Q21 (Beale 1955), règle du plus grand coefficient : le simplexe cycle : la base du pivot 0 revient au pivot 6`. Strong duality on the M2 LP: b·y = z to 1.71e-07 EUR (`calm`) and 1.76e-07 EUR (`mistral_2025_03`).
 
+On the cruise LP the check confirms the optimal value and strong duality, not the per-row duals: the LP is dual-degenerate, so the hand simplex ends at a different optimal dual than HiGHS (marginals differ by up to 983.74 on `calm` and 1564.49 on `mistral_2025_03`, measured in `docs/data-quality.md`, hand simplex entry; see also the P5 entry on solver-dependent window-row duals). `make simplex` exits 1 if a row disagrees with HiGHS.
+
 HiGHS stays the pipeline's solver: the hand simplex only checks it, it is not used by `make schedule`, `make pareto` or the saved runs.
 
 ## Data and attribution

@@ -36,3 +36,5 @@ def test_hand_simplex_matches_highs_on_the_cruise(calm_plan):
     assert res.pivots_phase1 > 0  # windows and stays: the slack basis is infeasible (spec §4)
     by = lp.b_ub @ res.marginals_ub + lp.b_eq @ res.marginals_eq
     assert abs(by - res.fun) <= 1e-6 * abs(z)  # strong duality
+    assert res.marginals_ub.max() <= 1e-9  # min form, <= rows: dual feasibility
+    assert (lp.c - lp.a_ub.T @ res.marginals_ub - lp.a_eq.T @ res.marginals_eq).min() >= -1e-6

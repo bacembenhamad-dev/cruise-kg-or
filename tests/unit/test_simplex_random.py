@@ -1,4 +1,7 @@
-"""The hand simplex agrees with HiGHS on random LPs: status, optimum, primal/dual certificates."""
+"""The hand simplex agrees with HiGHS on random LPs: status, optimum, primal and dual certificates.
+
+100 optimal, 15 infeasible and 15 unbounded LPs (spec §9.2: 100 optimal values compared).
+"""
 
 import numpy as np
 import pytest
@@ -29,9 +32,9 @@ def _random_lp(rng, kind):
 
 
 @pytest.mark.unit
-def test_hand_simplex_matches_highs_on_100_random_lps():
+def test_hand_simplex_matches_highs_on_130_random_lps():
     rng = np.random.default_rng(20261216)
-    kinds = ["optimal"] * 70 + ["infeasible"] * 15 + ["unbounded"] * 15
+    kinds = ["optimal"] * 100 + ["infeasible"] * 15 + ["unbounded"] * 15
     for kind in kinds:
         c, a_ub, b_ub, a_eq, b_eq = _random_lp(rng, kind)
         res = simplex(c, a_ub, b_ub, a_eq, b_eq)

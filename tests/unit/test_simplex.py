@@ -129,3 +129,10 @@ def test_bland_solves_beale_like_highs():
     res = simplex(c, a, b)
     hi = linprog(c, A_ub=a, b_ub=b, bounds=(0, None), method="highs")
     assert res.status == OPTIMAL and res.fun == pytest.approx(hi.fun, abs=1e-9)
+
+
+@pytest.mark.unit
+def test_simplex_result_compares_by_identity():
+    c, a, b = Q10.min_form()
+    res = simplex(c, a, b)
+    assert res == res and res != simplex(c, a, b)

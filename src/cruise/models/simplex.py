@@ -19,7 +19,7 @@ _RULES = ("bland", "dantzig")
 _PHASE1_TOL = 1e-7  # a Phase I optimum above this × max(1, ‖b‖∞) means infeasible
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class SimplexResult:
     """Outcome of :func:`simplex`.
 
