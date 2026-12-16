@@ -14,6 +14,7 @@ from cruise.models.pareto import (
     pareto_table,
     retime_routes,
 )
+from tests.kg_fakes import fake_kg
 from tests.synthetic import THREE, between_one_sided, toy_problem
 
 TOY = dict(nms=[190.0, 480.0, 200.0], ets=[1.0, 0.5, 1.0], pub=THREE)
@@ -111,24 +112,11 @@ def _pareto_main(monkeypatch, tmp_path, plan_cruise, argv, save_run=None):
     """Run pareto.main with the knowledge graph faked as in the m2 main tests, `plan_cruise`
     in place of the fixed point and the CSVs written to `tmp_path`; return the records given
     to the faked save_run (or to `save_run` when given)."""
-    import pandas as pd
 
     from cruise.models import pareto
-    from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
 
-    class _Driver:
-        def close(self):
-            pass
-
-    ets = pd.DataFrame(
-        [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)],
-        columns=["seq", "dep", "arr", "ets_factor"],
-    )
     saved = []
-    monkeypatch.setattr("cruise.kg.driver.get_driver", _Driver)
-    monkeypatch.setattr("cruise.kg.queries.leg_ets_factors", lambda *a: ets)
-    monkeypatch.setattr("cruise.kg.queries.routing_rules", lambda *a: KG_RULES)
-    monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
+    fake_kg(monkeypatch)
     monkeypatch.setattr("cruise.models.schedule.plan_cruise", plan_cruise)
     monkeypatch.setattr(
         "cruise.kg.runs.save_run",

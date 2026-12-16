@@ -21,6 +21,7 @@ from cruise.models.m2 import (
     row_label,
 )
 from cruise.models.m2_lp import HourValue
+from tests.kg_fakes import fake_kg
 from tests.synthetic import between_one_sided
 
 
@@ -199,26 +200,11 @@ def test_hour_table_prints_its_legend_and_no_negative_zero(calm_plan):
 def _main_until_plan(monkeypatch, exc):
     """Run m2.main on the Mistral rejeu with the knowledge graph and plan_cruise faked, the
     latter raising `exc`; return the SystemExit."""
-    import pandas as pd
-
-    from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
-
-    class _Driver:
-        def close(self):
-            pass
-
-    ets = pd.DataFrame(
-        [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)],
-        columns=["seq", "dep", "arr", "ets_factor"],
-    )
 
     def boom(*args, **kwargs):
         raise exc
 
-    monkeypatch.setattr("cruise.kg.driver.get_driver", _Driver)
-    monkeypatch.setattr("cruise.kg.queries.leg_ets_factors", lambda *a: ets)
-    monkeypatch.setattr("cruise.kg.queries.routing_rules", lambda *a: KG_RULES)
-    monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
+    fake_kg(monkeypatch)
     monkeypatch.setattr("cruise.models.schedule.plan_cruise", boom)
     with pytest.raises(SystemExit) as stop:
         main(["mistral_2025_03", "--h-max", "3.5"])
@@ -258,21 +244,9 @@ def _main_with_plan(monkeypatch, plan, argv, save_run=None):
     not written."""
     import pandas as pd
 
-    from tests.constants import BERTH_2026, ETS_2026, KG_RULES, LEGS
-
-    class _Driver:
-        def close(self):
-            pass
-
-    ets = pd.DataFrame(
-        [(k, a, b, ETS_2026[k]) for k, (a, b) in enumerate(LEGS, start=1)],
-        columns=["seq", "dep", "arr", "ets_factor"],
-    )
     saved = []
-    monkeypatch.setattr("cruise.kg.driver.get_driver", _Driver)
-    monkeypatch.setattr("cruise.kg.queries.leg_ets_factors", lambda *a: ets)
-    monkeypatch.setattr("cruise.kg.queries.routing_rules", lambda *a: KG_RULES)
-    monkeypatch.setattr("cruise.kg.queries.berth_rules", lambda *a: BERTH_2026)
+
+    fake_kg(monkeypatch)
     monkeypatch.setattr("cruise.models.schedule.plan_cruise", lambda *a, **k: plan)
     monkeypatch.setattr(
         "cruise.kg.runs.save_run",

@@ -190,3 +190,23 @@ Measured on 2026-12-16 with the code of commit 02fbb1c, after `make seed`: `make
   - The LP gap row prints 0.00 for both runs with a change of −30.13 %: the relative change of two gaps that both round to 0.00, numerical noise rather than a difference between the runs.
   - Legs: the M2 speeds differ by at most 0.22 kn (PMO-NAP 14.00 → 14.22 kn; LGO-PMO 14.24 → 14.06 kn).
 - Each run writes `outputs/pareto_<scenario>[_hmax<value>][_<egcs>]_front.csv`, and `_comfort.csv` with `--comfort` (git-ignored, full precision). The CLI prints the M1 header lines, the M2 assumption lines of the base plan, then each front under its title.
+
+## 2026-12-16 — Hand simplex vs HiGHS (P5b)
+
+Measured on 2026-12-16 with the code of commit 82435fe plus the `make simplex` CLI of this phase: `make simplex SCENARIO=calm` and `make simplex SCENARIO=mistral_2025_03` (Neo4j already seeded). Hybrid scrubber, H_max = `h_safe_m` = 5 m, M2 settings as in the P5 entry. The hand simplex is the two-phase tableau with Bland's rule; HiGHS stays the solver of the pipeline. Values are copied from the run output; times are one run each under Docker, not benchmarks.
+
+| Programme | Sens | z HiGHS | z maison | Écart | Pivots I / II | HiGHS (ms) | maison (ms) | Statut |
+|---|---|---|---|---|---|---|---|---|
+| Série 1, Q10 | max | 90.00 | 90.00 | 1.42e-14 | 0 / 2 | 1.2 | 0.3 | optimum |
+| Série 1, Q11 | max | 24.00 | 24.00 | 0.00e+00 | 0 / 2 | 1.1 | 0.2 | optimum |
+| Série 1, Q21 (Beale 1955) | max | 0.05 | 0.05 | 3.47e-17 | 0 / 6 | 1.2 | 0.3 | optimum |
+| M2 calm (EUR) | min | 607529.43 | 607529.43 | 8.31e-05 | 204 / 27 | 1.8 | 20.4 | optimum |
+| M2 mistral_2025_03 (EUR) | min | 624526.16 | 624526.16 | 5.07e-05 | 207 / 27 | 1.9 | 20.2 | optimum |
+
+The Q10, Q11 and Q21 rows are from the `calm` run. The `mistral_2025_03` run printed the same z, gaps and pivots for them, and times that differ by at most 0.1 ms.
+
+- **M2 LP, both scenarios.** The hand simplex reaches HiGHS's optimum to 8.31e-05 EUR (`calm`, on 607,529.43 EUR) and 5.07e-05 EUR (`mistral_2025_03`, on 624,526.16 EUR), that is 1.4e-10 and 8.1e-11 of z (*derived*: gap ÷ z), well under 1e-6; it takes 20.4 and 20.2 ms against 1.8 and 1.9 ms for HiGHS, so the time stays under 2 s as expected. Strong duality read in the final tableau (b·y against z): gap 1.71e-07 EUR (`calm`) and 1.76e-07 EUR (`mistral_2025_03`). The two scenarios differ in 3 more Phase I pivots on the Mistral rejeu (207 against 204).
+- **Série 1 values.** Q10 gives z = 90 and Q11 z = 24, the Série's z* (course values). The Série's duals, y = (1, 2) for Q10 and y = (3/2, 7/2) for Q11, are **[C]** (computed in the course, pinned by `tests/unit/test_simplex.py` on the hand simplex's marginals, not printed by `make simplex`). The hand simplex's marginals follow SciPy's convention, ∂fun/∂b of the min form, so they are the negatives of these max-problem duals.
+- **Q21 cycle.** With the largest-coefficient rule the hand simplex detects `le simplexe cycle : la base du pivot 0 revient au pivot 6`: a cycle of 6 pivots, as expected. With Bland's rule it ends in 6 pivots (Phase II) at z = 0.05, the same as HiGHS.
+- No expectation was missed: no gap above 1e-6, no time above 2 s, cycle length 6.
+- Each run writes `outputs/simplex_<scenario>[_hmax<value>][_<egcs>].csv` (git-ignored, full precision).
