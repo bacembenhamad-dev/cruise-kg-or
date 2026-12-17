@@ -1,48 +1,14 @@
-import math
-from types import SimpleNamespace
-
-import numpy as np
 import pandas as pd
 import pytest
 
-from cruise.models.recover import OPTION_COLUMNS, main
+from cruise.models.m2 import m2_context
+from cruise.models.recover import OPTION_COLUMNS, main, recover_run, situation_table
 from cruise.models.recovery import FEASIBLE, INFEASIBLE, Situation
-from cruise.models.recovery import OptionResult as R
+from cruise.weather.snapshot import SnapshotError
 from tests.kg_fakes import fake_kg
+from tests.recovery_fakes import fake_result
 
 pytestmark = pytest.mark.unit
-
-_NAN = math.nan
-
-
-def _dag():
-    return SimpleNamespace(dep_h=np.arange(6) * 10.0, arr_h=np.arange(6) * 10.0 + 5.0)
-
-
-def _routes():
-    return tuple(SimpleNamespace(nm=100.0) for _ in range(6))
-
-
-def _result(option, status, total=_NAN, flags=()):
-    ok = status == FEASIBLE
-    return R(
-        option,
-        status,
-        None if ok else "raison",
-        flags,
-        total,
-        1.0 if ok else _NAN,
-        2.0 if ok else _NAN,
-        3.0 if ok else _NAN,
-        300.0 if ok else _NAN,
-        4.0 if ok else _NAN,
-        2.5 if ok else _NAN,
-        5.0 if ok else _NAN,
-        0.0 if ok else _NAN,
-        0,
-        _dag() if ok else None,
-        _routes() if ok else (),
-    )
 
 
 def _setup(monkeypatch, tmp_path, feasible=None, storms=()):
@@ -54,8 +20,8 @@ def _setup(monkeypatch, tmp_path, feasible=None, storms=()):
 
     def evaluate(option, *a, **k):
         if option.model_edit in feasible:
-            return _result(option, FEASIBLE, feasible[option.model_edit])
-        return _result(option, INFEASIBLE)
+            return fake_result(option, FEASIBLE, feasible[option.model_edit])
+        return fake_result(option, INFEASIBLE)
 
     monkeypatch.setattr("cruise.models.recover.evaluate_option", evaluate)
 
@@ -124,8 +90,6 @@ def test_storm_situation_is_solved(monkeypatch, capsys, tmp_path):
 
 
 def test_snapshot_error_exits_1(monkeypatch, capsys, tmp_path):
-    from cruise.weather.snapshot import SnapshotError
-
     _setup(monkeypatch, tmp_path)
 
     def boom(*a):
@@ -183,3 +147,42 @@ def test_a_closed_port_off_the_itinerary_is_reported(monkeypatch, capsys, tmp_pa
         "PMI n'est pas une escale intermédiaire du plan : fermeture sans effet sur l'itinéraire "
         "(le port reste exclu des substitutions)."
     ) in capsys.readouterr().out
+
+
+def _ctx():
+    return m2_context(["calm"], "t", "t")
+
+
+def test_recover_run_solves_the_requested_closure(monkeypatch, tmp_path):
+    _setup(monkeypatch, tmp_path, feasible={"skip_call": 500.0, "substitute_call": 400.0})
+    from cruise.kg.driver import get_driver
+
+    run = recover_run(_ctx(), get_driver(), closed=["BCN"], situations=["PORT_CLOSED"])
+    assert [s.rule_id for s in run.found] == ["PORT_CLOSED", "DRAFT_CONFLICT"]
+    assert [s.situation.rule_id for s in run.solved] == ["PORT_CLOSED"]
+    solved = run.solved[0]
+    assert solved.port == "BCN" and solved.others_closed == []
+    assert {"skip_call", "substitute_call"} <= {r.option.model_edit for r in solved.results}
+    assert solved.chosen.option.model_edit == "substitute_call"
+    assert situation_table(run, ["PORT_CLOSED"])["Traitée"].tolist() == ["oui", "non"]
+
+
+def test_recover_run_notes_the_other_closed_ports(monkeypatch, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    from cruise.kg.driver import get_driver
+
+    run = recover_run(_ctx(), get_driver(), closed=["BCN", "NAP"], situations=["PORT_CLOSED"])
+    assert [s.others_closed for s in run.solved] == [["NAP"], ["BCN"]]
+
+
+def test_recover_run_lets_snapshot_errors_through(monkeypatch, tmp_path):
+    _setup(monkeypatch, tmp_path)
+
+    def boom(*a):
+        raise SnapshotError("hour 200 outside the snapshot window")
+
+    monkeypatch.setattr("cruise.models.recover.storm_situations", boom)
+    from cruise.kg.driver import get_driver
+
+    with pytest.raises(SnapshotError):
+        recover_run(_ctx(), get_driver(), closed=[], situations=["STORM_LEG"])

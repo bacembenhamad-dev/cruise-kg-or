@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import pandas as pd
 
@@ -18,6 +20,9 @@ from cruise.data.recovery_rules import SITUATION_IDS
 from cruise.models.legs import published_times
 from cruise.models.recovery import (
     FEASIBLE,
+    OptionResult,
+    PortCall,
+    Situation,
     base_calls,
     choose,
     closure_situations,
@@ -28,7 +33,16 @@ from cruise.models.recovery import (
 from cruise.models.recovery_eval import EvalEnv, evaluate_option, storm_situations
 from cruise.weather.snapshot import SnapshotError
 
+if TYPE_CHECKING:
+    from neo4j import Driver
+
+    from cruise.models.m2 import M2Context
+
 OUT_DIR = Path("outputs")
+NOTHING_WITH_STORMS = (
+    "Aucune situation à traiter : le plan publié reste faisable sous ces hypothèses."
+)
+NOTHING_REQUESTED = "Aucune des situations demandées n'est détectée."
 OPTION_COLUMNS = [
     "Option",
     "Mesure",
@@ -91,7 +105,111 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _option_table(results, chosen) -> pd.DataFrame:
+class SolvedSituation(NamedTuple):
+    """One requested situation with the evaluated options and the lexicographic choice."""
+
+    situation: Situation
+    port: str
+    others_closed: list[str]
+    results: list[OptionResult]
+    chosen: OptionResult | None
+
+
+class RecoveryRun(NamedTuple):
+    """Detected situations (indexing `calls`) and the solved requested ones."""
+
+    calls: list[PortCall]
+    found: list[Situation]
+    solved: list[SolvedSituation]
+
+
+def recover_run(
+    c: M2Context,
+    driver: Driver,
+    *,
+    closed: Sequence[str],
+    situations: Sequence[str],
+    step_min: float | None = None,
+    w_eur_per_h: float | None = None,
+) -> RecoveryRun:
+    """Detect situations on the published plan, then generate and evaluate the options of each
+    requested one. Storm detection runs only when STORM_LEG is requested and may raise
+    SnapshotError. Never closes `driver`."""
+    from cruise.kg.queries import compatible_ports, itinerary_rules, situation_measures
+
+    step_min = c.cfg["dag"]["step_min"] if step_min is None else step_min
+    w = c.params["shore_value_eur_per_h"].value if w_eur_per_h is None else w_eur_per_h
+    rec = c.cfg["recovery"]
+    _, pub_arr = published_times(c.legs, c.dm)
+    calls = base_calls(c.calls, float(pub_arr[-1]))
+    env = EvalEnv(
+        c.router,
+        c.gw,
+        c.cm,
+        c.dm,
+        c.settings,
+        c.h_max_m,
+        c.w_max_kn,
+        c.cfg["routing"]["max_passes"],
+        step_min / 60.0,
+        float(w),
+        float(c.params["pax_on_board"].value),
+        pub_arr,
+    )
+    imo, itin = c.cfg["ship"]["imo"], c.cfg["itinerary"]
+    closed = list(closed)
+    measures = situation_measures(driver)
+    compat = compatible_ports(driver, imo, c.cfg["ukc"]["min_m"])
+
+    found: list[Situation] = []
+    if "STORM_LEG" in situations:
+        found += storm_situations(env, c.legs, c.ets)
+    found += closure_situations(calls, closed)
+    found += conflict_situations(compat, calls)
+
+    inner = {x.port_id for x in c.calls[1:-1]}
+    solved = []
+    for sit in (s for s in found if s.rule_id in situations):
+        port = calls[sit.call].port_id
+        rows = measures[measures["situation_id"] == sit.rule_id].sort_values("rank")
+        options = generate_options(
+            sit,
+            rows,
+            calls,
+            c.dm,
+            delays_h=rec["delays_h"],
+            shorten_h=rec["shorten_h"],
+            substitutes=substitute_candidates(
+                compat, calls, sit.call, c.dm, closed=closed, n=rec["substitutes"]
+            ),
+        )
+        results = []
+        for opt in options:
+            rules = itinerary_rules(driver, imo, [x.port_id for x in opt.calls], itin["year"])
+            results.append(evaluate_option(opt, env, rules, compat, closed))
+        others = [p for p in closed if p != port and p in inner]
+        solved.append(SolvedSituation(sit, port, others, results, choose(results)))
+    return RecoveryRun(calls, found, solved)
+
+
+def situation_table(run: RecoveryRun, requested: Sequence[str]) -> pd.DataFrame:
+    """The detected situations, with "Traitée" = oui when the situation was requested."""
+    return pd.DataFrame(
+        [
+            [
+                s.rule_id,
+                run.calls[s.call].port_id,
+                s.detail,
+                "oui" if s.rule_id in requested else "non",
+            ]
+            for s in run.found
+        ],
+        columns=SITUATION_COLUMNS,
+    )
+
+
+def option_table(results, chosen) -> pd.DataFrame:
+    """One row per evaluated option; the chosen one is ticked in "Choix"."""
     rows = []
     for r in results:
         o = r.option
@@ -120,7 +238,7 @@ def _option_table(results, chosen) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=OPTION_COLUMNS)
 
 
-def _schedule_table(result) -> pd.DataFrame:
+def schedule_table(result) -> pd.DataFrame:
     """One row per call of the chosen option: arrival, departure and the speed of the leg
     that ends there."""
     calls, dag = result.option.calls, result.dag
@@ -145,7 +263,6 @@ def main(argv: list[str] | None = None) -> None:
     status 2 on an unknown or home port in --closed.
     """
     from cruise.kg.driver import get_driver
-    from cruise.kg.queries import compatible_ports, itinerary_rules, situation_measures
     from cruise.models.m1 import _printable, output_stem, run_header
     from cruise.models.m2 import m2_context
 
@@ -165,10 +282,6 @@ def main(argv: list[str] | None = None) -> None:
         if home in closed:
             print(f"Le port de départ et d'arrivée ({home}) ne peut pas être fermé dans ce modèle")
             sys.exit(2)
-    step_min = c.cfg["dag"]["step_min"] if args.step_min is None else args.step_min
-    w = c.params["shore_value_eur_per_h"].value if args.w is None else args.w
-    pax = float(c.params["pax_on_board"].value)
-    rec = c.cfg["recovery"]
 
     print("\n".join(run_header(c.snap, c.h_max_m, c.w_max_kn, args.egcs, c.ctx)))
     print(
@@ -182,111 +295,55 @@ def main(argv: list[str] | None = None) -> None:
                 f"{port} n'est pas une escale intermédiaire du plan : fermeture sans effet sur "
                 "l'itinéraire (le port reste exclu des substitutions)."
             )
-    _, pub_arr = published_times(c.legs, c.dm)
-    calls = base_calls(c.calls, float(pub_arr[-1]))
-    env = EvalEnv(
-        c.router,
-        c.gw,
-        c.cm,
-        c.dm,
-        c.settings,
-        c.h_max_m,
-        c.w_max_kn,
-        c.cfg["routing"]["max_passes"],
-        step_min / 60.0,
-        float(w),
-        pax,
-        pub_arr,
-    )
 
-    imo, itin = c.cfg["ship"]["imo"], c.cfg["itinerary"]
     driver = get_driver()
     try:
-        measures = situation_measures(driver)
-        compat = compatible_ports(driver, imo, c.cfg["ukc"]["min_m"])
-
-        found = []
-        if "STORM_LEG" in args.situation:
-            try:
-                found += storm_situations(env, c.legs, c.ets)
-            except SnapshotError as exc:
-                print(f"Météo hors de la fenêtre du scénario : {exc}")
-                sys.exit(1)
-        found += closure_situations(calls, closed)
-        found += conflict_situations(compat, calls)
-
-        if found:
-            table = pd.DataFrame(
-                [
-                    [
-                        s.rule_id,
-                        calls[s.call].port_id,
-                        s.detail,
-                        "oui" if s.rule_id in args.situation else "non",
-                    ]
-                    for s in found
-                ],
-                columns=SITUATION_COLUMNS,
+        try:
+            run = recover_run(
+                c,
+                driver,
+                closed=closed,
+                situations=args.situation,
+                step_min=args.step_min,
+                w_eur_per_h=args.w,
             )
-            print("Situations détectées")
-            print(table.to_string(index=False))
-        todo = [s for s in found if s.rule_id in args.situation]
-        if not todo:
-            if "STORM_LEG" in args.situation:
-                print(
-                    "Aucune situation à traiter : "
-                    "le plan publié reste faisable sous ces hypothèses."
-                )
-            else:
-                print("Aucune des situations demandées n'est détectée.")
-            return
-
-        OUT_DIR.mkdir(exist_ok=True)
-        stem = output_stem(args.scenario, args.h_max, args.egcs, c.egcs_default, prefix="recover")
-        for sit in todo:
-            port = calls[sit.call].port_id
-            rows = measures[measures["situation_id"] == sit.rule_id].sort_values("rank")
-            options = generate_options(
-                sit,
-                rows,
-                calls,
-                c.dm,
-                delays_h=rec["delays_h"],
-                shorten_h=rec["shorten_h"],
-                substitutes=substitute_candidates(
-                    compat, calls, sit.call, c.dm, closed=closed, n=rec["substitutes"]
-                ),
-            )
-            results = []
-            for opt in options:
-                rules = itinerary_rules(driver, imo, [x.port_id for x in opt.calls], itin["year"])
-                results.append(evaluate_option(opt, env, rules, compat, closed))
-            chosen = choose(results)
-
-            print(f"\n{sit.rule_id} à {port} : {sit.detail}")
-            others = [p for p in closed if p != port and p in inner]
-            if others:
-                print(
-                    "Les autres ports fermés restent fermés dans chaque option "
-                    f"(situations combinées non traitées) : {' '.join(others)}"
-                )
-            df = _option_table(results, chosen)
-            print(_printable(df).to_string(index=False))
-            if chosen is None:
-                print("Aucune option faisable pour cette situation.")
-            else:
-                print(
-                    "Choix lexicographique (sécurité > conformité > escales > coût) : "
-                    f"{chosen.option.label} — {chosen.total_eur:.2f} €"
-                )
-            base = OUT_DIR / f"{stem}_{sit.rule_id}_{port}"
-            df.to_csv(f"{base}_options.csv", index=False)
-            print(f"{base}_options.csv")
-            if chosen is not None and chosen.status == FEASIBLE and chosen.dag is not None:
-                _schedule_table(chosen).to_csv(f"{base}_schedule.csv", index=False)
-                print(f"{base}_schedule.csv")
+        except SnapshotError as exc:
+            print(f"Météo hors de la fenêtre du scénario : {exc}")
+            sys.exit(1)
     finally:
         driver.close()
+
+    if run.found:
+        print("Situations détectées")
+        print(situation_table(run, args.situation).to_string(index=False))
+    if not run.solved:
+        print(NOTHING_WITH_STORMS if "STORM_LEG" in args.situation else NOTHING_REQUESTED)
+        return
+
+    OUT_DIR.mkdir(exist_ok=True)
+    stem = output_stem(args.scenario, args.h_max, args.egcs, c.egcs_default, prefix="recover")
+    for s in run.solved:
+        print(f"\n{s.situation.rule_id} à {s.port} : {s.situation.detail}")
+        if s.others_closed:
+            print(
+                "Les autres ports fermés restent fermés dans chaque option "
+                f"(situations combinées non traitées) : {' '.join(s.others_closed)}"
+            )
+        df = option_table(s.results, s.chosen)
+        print(_printable(df).to_string(index=False))
+        if s.chosen is None:
+            print("Aucune option faisable pour cette situation.")
+        else:
+            print(
+                "Choix lexicographique (sécurité > conformité > escales > coût) : "
+                f"{s.chosen.option.label} — {s.chosen.total_eur:.2f} €"
+            )
+        base = OUT_DIR / f"{stem}_{s.situation.rule_id}_{s.port}"
+        df.to_csv(f"{base}_options.csv", index=False)
+        print(f"{base}_options.csv")
+        if s.chosen is not None and s.chosen.status == FEASIBLE and s.chosen.dag is not None:
+            schedule_table(s.chosen).to_csv(f"{base}_schedule.csv", index=False)
+            print(f"{base}_schedule.csv")
 
 
 if __name__ == "__main__":
