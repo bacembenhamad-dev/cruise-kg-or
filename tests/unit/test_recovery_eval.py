@@ -132,7 +132,9 @@ def test_a_too_fast_swap_is_infeasible(router, calm_gw, cm, settings, dm, pub_ar
     env = _env(router, calm_gw, cm, dm, settings, pub_arr, 5.0)
     swap = _option("STORM_LEG", "SWAP_CALLS", calls, dm)
     res = evaluate_option(swap, env, fake_itinerary_rules(_ports(swap)), COMPAT_2026, ())
-    assert res.status == INFEASIBLE and res.reason
+    assert res.status == INFEASIBLE
+    assert "trajet 1 (MRS → LGO)" in res.reason and "fenêtres" in res.reason
+    assert not res.reason.startswith(("horaire impossible", "horaire hors limites"))
 
 
 def test_a_zero_sail_time_is_infeasible(router, calm_gw, cm, settings, dm, pub_arr, calls):
@@ -182,3 +184,21 @@ def test_no_route_and_snapshot_errors_become_statuses(
     monkeypatch.setattr("cruise.models.recovery_eval.plan_cruise", _raise(SnapshotError("h 200")))
     r = evaluate_option(keep, env, rules, COMPAT_2026, ())
     assert r.status == NOT_EVALUATED and "fenêtre du scénario" in r.reason
+
+
+@pytest.mark.parametrize("step", ["time_graph", "retime_chosen"])
+@pytest.mark.parametrize(
+    ("exc", "status", "text"),
+    [
+        (SnapshotError("h 200"), NOT_EVALUATED, "fenêtre du scénario"),
+        (ScheduleInfeasible("M2-DAG vide"), INFEASIBLE, "M2-DAG vide"),
+    ],
+)
+def test_dag_step_errors_become_statuses(
+    monkeypatch, step, exc, status, text, router, calm_gw, cm, settings, dm, pub_arr, calls
+):
+    env = _env(router, calm_gw, cm, dm, settings, pub_arr, 5.0)
+    keep = _option("STORM_LEG", "KEEP", calls, dm)
+    monkeypatch.setattr(f"cruise.models.recovery_eval.{step}", _raise(exc))
+    res = evaluate_option(keep, env, fake_itinerary_rules(_ports(keep)), COMPAT_2026, ())
+    assert res.status == status and text in res.reason
