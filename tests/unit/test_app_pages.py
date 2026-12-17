@@ -1,15 +1,32 @@
+import dataclasses
+
 import pandas as pd
 import pytest
 
-from cruise.app.texts import ENERGY_PARAMS, EQUATIONS, KG_HINT, SHIP_FACTS
+from cruise.app.model import ZONE_ALERT_COLUMNS
+from cruise.app.texts import (
+    DIFFERENT_LEGS,
+    ENERGY_PARAMS,
+    EQUATIONS,
+    KG_HINT,
+    M3_PROMPT,
+    NO_RUNS,
+    SHIP_FACTS,
+    SNAPSHOT,
+    UNKNOWN_SCENARIO,
+)
 from cruise.kg.runs import RUN_LIST_COLUMNS
 from cruise.models.dijkstra import NoRoute
 from cruise.models.m2 import m2_context
 from cruise.models.m2_lp import ScheduleInfeasible
+from cruise.models.recover import RecoveryRun, SolvedSituation
+from cruise.models.recovery import FEASIBLE, INFEASIBLE, Option, Situation
+from cruise.weather.snapshot import SnapshotError
 from tests.app_helpers import fresh_caches as fresh_caches
 from tests.app_helpers import run_page
 from tests.constants import COMPAT_2026
 from tests.kg_fakes import fake_kg
+from tests.recovery_fakes import fake_result
 
 pytestmark = pytest.mark.unit
 
@@ -173,3 +190,153 @@ def test_optimise_page_when_m2_is_infeasible(monkeypatch, calm_ctx, calm_plan, l
     at = run_page("optimise")
     assert not at.exception
     assert at.error[0].value.startswith("M2 : aucun horaire")
+
+
+def _runs_frame():
+    ids = (f"{R}:optimised:m2_calm", f"{R}:optimised:m2_mistral_2025_03")
+    return pd.DataFrame(
+        [
+            [r, "optimised", "calm", 1000.0, 3.0, 3.0, True, f"hash{i}0123456"]
+            for i, r in enumerate(ids)
+        ],
+        columns=RUN_LIST_COLUMNS,
+    ), ids
+
+
+def _compare(monkeypatch, land, calm_rec, second=None, runs=None):
+    frame, ids = _runs_frame()
+    second = second or dataclasses.replace(calm_rec, run_id=ids[1])
+    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: None)
+    monkeypatch.setattr("cruise.app.data.land", lambda: land)
+    monkeypatch.setattr("cruise.app.data.runs", lambda: frame if runs is None else runs)
+    monkeypatch.setattr("cruise.app.data.run", lambda rid: calm_rec if rid == ids[0] else second)
+    return ids
+
+
+def test_compare_page(monkeypatch, calm_rec, land):
+    _compare(monkeypatch, land, calm_rec)
+    at = run_page("compare")
+    assert not at.exception and not at.error
+    assert len(at.get("plotly_chart")) == 2
+
+
+def test_compare_page_with_different_legs(monkeypatch, calm_rec, land):
+    other = dataclasses.replace(calm_rec, run_id="x", legs=tuple(reversed(calm_rec.legs)))
+    _compare(monkeypatch, land, calm_rec, second=other)
+    at = run_page("compare")
+    assert not at.exception and at.error[0].value == DIFFERENT_LEGS
+
+
+def test_compare_page_without_runs(monkeypatch, calm_rec, land):
+    _compare(monkeypatch, land, calm_rec, runs=pd.DataFrame(columns=RUN_LIST_COLUMNS))
+    at = run_page("compare")
+    assert not at.exception and at.info[0].value == NO_RUNS
+
+
+def test_compare_page_refuses_the_same_run_twice(monkeypatch, calm_rec, land):
+    ids = _compare(monkeypatch, land, calm_rec)
+    at = run_page("compare")
+    at.selectbox(key="run_b").select(ids[0]).run()
+    assert not at.exception and len(at.get("plotly_chart")) == 0
+
+
+def _bcn_run(c):
+    bcn = next(i for i, x in enumerate(c.calls) if x.port_id == "BCN")
+    sit = Situation("PORT_CLOSED", bcn, "port fermé")
+    opts = [
+        Option(f"o{i}", sit, "M", edit, label, tuple(c.calls), (), 1, 0)
+        for i, (edit, label) in enumerate(
+            (("skip_call", "Sauter BCN"), ("substitute_call", "Substituer BCN par PMI"))
+        )
+    ]
+    res = [fake_result(opts[0], INFEASIBLE), fake_result(opts[1], FEASIBLE, 150.0)]
+    solved = SolvedSituation(sit, "BCN", [], res, res[1])
+    return RecoveryRun(list(c.calls), [sit], [solved])
+
+
+def _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, recovery, plan=None, crossed=None):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land, plan=plan)
+    q3 = pd.DataFrame(columns=["seq", "zone_id", "zone_label", "zone_type", "nm_inside", "binding"])
+
+    def zones_crossed(scenario):
+        if isinstance(crossed, Exception):
+            raise crossed
+        return q3
+
+    def run_m3(*a, **k):
+        if isinstance(recovery, Exception):
+            raise recovery
+        return recovery(*a, **k) if callable(recovery) else recovery
+
+    monkeypatch.setattr("cruise.app.data.zones_crossed", zones_crossed)
+    monkeypatch.setattr("cruise.app.data.compatible_ports", lambda: COMPAT_2026)
+    monkeypatch.setattr("cruise.app.data.recovery", run_m3)
+
+
+def _click(at, closed=("BCN",)):
+    at.multiselect(key="m3_closed").set_value(list(closed)).run()
+    at.button(key="m3_run").click().run()
+    return at
+
+
+def _never(*a, **k):
+    raise AssertionError("M3 must wait for the button")
+
+
+def test_alerts_page_waits_for_the_button(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _never)
+    at = run_page("alerts")
+    assert not at.exception
+    assert any(i.value == M3_PROMPT for i in at.info)
+    assert any(list(d.value.columns) == ZONE_ALERT_COLUMNS for d in at.dataframe)
+    assert any("LGO" in w.value and "Sources contradictoires" in w.value for w in at.warning)
+
+
+def test_alerts_page_shows_the_choice(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _bcn_run(calm_ctx))
+    at = _click(run_page("alerts"))
+    assert not at.exception
+    ok = [s.value for s in at.success if s.value.startswith("Choix lexicographique")]
+    assert len(ok) == 1 and "Substituer BCN par PMI" in ok[0]
+    assert not any(i.value == M3_PROMPT for i in at.info)
+
+
+def test_alerts_page_reports_a_weather_window_error(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, SnapshotError("hour 200 outside"))
+    at = _click(run_page("alerts"))
+    assert not at.exception
+    assert SNAPSHOT.format("hour 200 outside") in [e.value for e in at.error]
+
+
+def test_alerts_page_hides_results_after_the_inputs_change(
+    monkeypatch, calm_ctx, calm_plan, legs, land
+):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _bcn_run(calm_ctx))
+    at = _click(run_page("alerts"))
+    at.session_state["h_max_m"] = 4.0
+    at.run()
+    assert not at.exception
+    assert not any(s.value.startswith("Choix lexicographique") for s in at.success)
+    assert any(i.value == M3_PROMPT for i in at.info)
+
+
+def test_alerts_page_when_m1_finds_no_route(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _never, plan=NoRoute("leg 1 (MRS → BCN)"))
+    at = run_page("alerts")
+    assert not at.exception
+    assert any(e.value.startswith("Aucune route trouvée par M1") for e in at.error)
+    assert any(list(d.value.columns) == ZONE_ALERT_COLUMNS for d in at.dataframe)
+
+
+def test_alerts_page_with_an_unknown_scenario(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _never, crossed=ValueError("x"))
+    at = run_page("alerts")
+    assert not at.exception and UNKNOWN_SCENARIO in [w.value for w in at.warning]
+
+
+def test_alerts_page_with_nothing_solved(monkeypatch, calm_ctx, calm_plan, legs, land):
+    empty = RecoveryRun(list(calm_ctx.calls), [], [])
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, empty)
+    at = _click(run_page("alerts"), closed=())
+    assert not at.exception
+    assert any(i.value.startswith("Aucune situation à traiter") for i in at.info)

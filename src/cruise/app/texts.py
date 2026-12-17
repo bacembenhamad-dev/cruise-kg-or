@@ -253,3 +253,41 @@ PROVENANCE_DEFAULTS: dict[str, str] = {
     "Regulation": "EU_ETS",
     "Route": "MSC-MERAVIGLIA-2026-07-20",
 }
+
+CONFLICT_WARNING = "Sources contradictoires pour {name} ({port_id}) : {reason}"
+SITUATION_LABELS: dict[str, str] = {
+    "STORM_LEG": "Tempête sur un leg",
+    "PORT_CLOSED": "Port fermé",
+    "DRAFT_CONFLICT": "Conflit de tirant d'eau",
+}
+NO_RUNS = (
+    'Aucun run enregistré : lancez `make schedule SCENARIO=<id> ARGS="--save"` '
+    'ou `make pareto SCENARIO=<id> ARGS="--save"`.'
+)
+DIFFERENT_LEGS = "Ces deux runs n'ont pas les mêmes trajets : comparaison impossible."
+SAME_RUN = "Choisissez deux runs différents."
+M3_PROMPT = (
+    "Choisissez les situations et les ports fermés, puis cliquez sur « Évaluer les options »."
+)
+SNAPSHOT = "Météo hors de la fenêtre du scénario : {}"
+CHOICE = "Choix lexicographique (sécurité > conformité > escales > coût) : {} — {} €"
+NO_FEASIBLE = "Aucune option faisable pour cette situation."
+OTHERS_CLOSED = (
+    "Les autres ports fermés restent fermés dans chaque option "
+    "(situations combinées non traitées) : {}"
+)
+UNKNOWN_SCENARIO = "Scénario absent du graphe : relancez `make seed`."
+Q3_LABELS: dict[str, str] = {
+    "seq": "Leg",
+    "zone_id": "Zone",
+    "zone_label": "Famille",
+    "zone_type": "Type",
+    "nm_inside": "Distance dedans (nm)",
+    "binding": "Contraignante",
+    "regulations": "Réglementations",
+    "hs_max": "Hs max (m)",
+    "wind_max": "Vent max (kn)",
+    "alert_level": "Alerte",
+    "window_start_h": "Début (h)",
+    "window_end_h": "Fin (h)",
+}

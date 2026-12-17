@@ -1,7 +1,7 @@
 import streamlit as st
 
 from cruise.app import data, ui
-from cruise.app.texts import COMPAT_LABELS, ENERGY_PARAMS, SHIP_FACTS, fr_num
+from cruise.app.texts import COMPAT_LABELS, CONFLICT_WARNING, ENERGY_PARAMS, SHIP_FACTS, fr_num
 from cruise.config import load_config
 
 
@@ -58,4 +58,4 @@ else:
     )
     st.dataframe(q1.rename(columns=COMPAT_LABELS), hide_index=True)
     for r in q1[q1["conflict"]].itertuples(index=False):
-        st.warning(f"Sources contradictoires pour {r.name} ({r.port_id}) : {r.reason}")
+        st.warning(CONFLICT_WARNING.format(**r._asdict()))

@@ -4,6 +4,8 @@ Pages call these through the module (`data.kg_problem()`), and these call `queri
 `kg_driver.get_driver` through theirs, so tests can patch module attributes.
 """
 
+import dataclasses
+
 import pandas as pd
 import streamlit as st
 from neo4j import Driver
@@ -20,6 +22,7 @@ from cruise.data.zones import load_land
 from cruise.kg import queries
 from cruise.kg.runs import list_runs, load_run
 from cruise.models.m2 import M2Context, m2_context, plan_with
+from cruise.models.recover import RecoveryRun, recover_run
 from cruise.models.runs import RunRecord
 from cruise.models.schedule import CruisePlan
 from cruise.viz.maps import published_legs
@@ -116,3 +119,18 @@ def provenance(label: str, value: str) -> list[dict]:
             return []
         return queries.provenance(driver(), label, queries.PROVENANCE_KEYS[label], int(value))
     return queries.provenance(driver(), label, queries.PROVENANCE_KEYS[label], value)
+
+
+@st.cache_data(ttl=60)
+def zones_crossed(scenario: str) -> pd.DataFrame:
+    """Q3 on the published route: zones each leg crosses, with the scenario's weather alert."""
+    return queries.zones_crossed(driver(), load_config()["itinerary"]["id"], scenario)
+
+
+@st.cache_resource
+def recovery(
+    scenario: str, egcs: str, h_max_m: float, closed: tuple[str, ...], situations: tuple[str, ...]
+) -> RecoveryRun:
+    """M3 on the plan of the choice at the Hs limit (may raise SnapshotError)."""
+    c = dataclasses.replace(context(scenario, egcs), h_max_m=h_max_m)
+    return recover_run(c, driver(), closed=closed, situations=situations)

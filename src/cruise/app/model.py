@@ -5,9 +5,13 @@ import re
 
 import numpy as np
 import pandas as pd
+import shapely.wkt
+from shapely.geometry import LineString
 
+from cruise.models.legs import published_times
+from cruise.models.m2 import M2Context
 from cruise.models.m2_lp import Schedule, ScheduleCost, evaluate_schedule, solve_schedule
-from cruise.models.runs import RunRecord
+from cruise.models.runs import TOTAL_LABELS, RunRecord
 from cruise.models.schedule import CruisePlan
 from cruise.weather.snapshot import WeatherSnapshot
 
@@ -105,3 +109,66 @@ def run_legs_table(rec: RunRecord) -> pd.DataFrame:
         for leg in rec.legs
     ]
     return pd.DataFrame(rows, columns=RUN_LEG_COLUMNS)
+
+
+RUN_LIST_LABELS = {
+    "run_id": "Run",
+    "kind": "Type",
+    "scenario_id": "Scénario",
+    "total_eur": "Coût total (€)",
+    "ashore_h": "Heures à terre",
+    "max_hs_m": "Hs max (m)",
+    "converged": "Convergé",
+    "params_hash": "Empreinte",
+}
+KIND_LABELS = {"optimised": "optimisé", "pareto": "Pareto"}
+ZONE_ALERT_COLUMNS = [
+    "Zone",
+    "Hs max (m)",
+    "Vent max (kn)",
+    "Rafales max (kn)",
+    "Heures Hs > H_comf",
+    "Alerte",
+]
+
+
+def run_list_fr(runs: pd.DataFrame) -> pd.DataFrame:
+    """The saved-run list with French headers, kinds and an 8-character hash."""
+    out = runs.copy()
+    out["kind"] = out["kind"].map(lambda k: KIND_LABELS.get(k, k))
+    out["params_hash"] = out["params_hash"].str[:8]
+    return out.rename(columns=RUN_LIST_LABELS)
+
+
+def leg_lines(rec: RunRecord) -> list[LineString]:
+    """The legs of a saved run as (lon, lat) lines."""
+    return [shapely.wkt.loads(leg.wkt) for leg in rec.legs]
+
+
+def speed_table(a: RunRecord, b: RunRecord) -> pd.DataFrame:
+    """Leg speeds of two runs with the same legs, and B − A."""
+    return pd.DataFrame(
+        {
+            "Leg": [leg.seq for leg in a.legs],
+            "Vitesse A (kn)": [leg.v_kn for leg in a.legs],
+            "Vitesse B (kn)": [leg.v_kn for leg in b.legs],
+            "Écart (kn)": [lb.v_kn - la.v_kn for la, lb in zip(a.legs, b.legs, strict=True)],
+        }
+    )
+
+
+def drop_lp_gap(totals: pd.DataFrame) -> pd.DataFrame:
+    """`compare_runs` totals without the LP-gap row (solver noise, D11)."""
+    return totals[totals.iloc[:, 0] != TOTAL_LABELS["lp_gap"]].reset_index(drop=True)
+
+
+def zone_alerts_table(df: pd.DataFrame) -> pd.DataFrame:
+    """`zone_conditions` output with French column names."""
+    return df.set_axis(ZONE_ALERT_COLUMNS, axis=1)
+
+
+def cruise_hours(c: M2Context) -> tuple[float, float]:
+    """Hours from T0 to the published final arrival, clipped to the snapshot window."""
+    lo, hi = hour_window(c.snap)
+    _, arr = published_times(c.legs, c.dm)
+    return max(0.0, float(lo)), min(float(arr[-1]), float(hi))
