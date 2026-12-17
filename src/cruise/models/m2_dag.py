@@ -1,0 +1,238 @@
+"""M2-DAG: the cruise schedule as a shortest path in a time-expanded graph (course Ch7 ranks).
+
+Nodes are (call, "arr" | "dep", hour) on a Δ-grid of each window. A sail arc (leg k, τ → τ′) costs
+`leg_eur` of leg k sailed in τ′−τ h with the economics of departure slot τ; a stay arc (call i,
+τ → τ″) costs `stay_eur` of h = τ″−τ, minus w_i·h, plus the stay tax. With static slots and no
+tax a path's length is exactly `evaluate_schedule(...).total_eur`. Stay arcs go negative when
+w_i exceeds the berth cost per hour, which the ranks handle (the graph is acyclic).
+"""
+
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from cruise.models.economics import CallEconomics, LegEconomics
+from cruise.models.m2_lp import (
+    ScheduleCost,
+    ScheduleInfeasible,
+    ScheduleProblem,
+    evaluate_schedule,
+)
+from cruise.models.ranks import rank_shortest_path
+
+_EPS_H = 1e-9  # slack on the grid ends, the speed bounds, the minimum stay and the tax threshold
+
+SlotEconomics = Callable[
+    [int, float], LegEconomics | None
+]  # (leg k, departure hour); None = unsafe
+
+
+def slot_grid(lo: float, hi: float, step_h: float) -> np.ndarray:
+    """Points lo + kΔ strictly below hi − 1e-9, then hi itself (both window ends are kept).
+
+    Raises:
+        ValueError: unless step_h is finite and > 0 and hi >= lo − 1e-9.
+    """
+    if not (np.isfinite(step_h) and step_h > 0.0):
+        raise ValueError(f"step_h must be finite and > 0, got {step_h}")
+    if hi < lo - _EPS_H:
+        raise ValueError(f"need lo <= hi, got {lo} and {hi}")
+    pts = lo + step_h * np.arange(int((hi - lo) / step_h) + 2)
+    return np.append(pts[pts < hi - _EPS_H], hi)
+
+
+def static_slots(prob: ScheduleProblem) -> SlotEconomics:
+    """Weather frozen at the fixed point: every departure hour has the leg's own economics."""
+    return lambda k, _dep_h: prob.legs[k - 1]
+
+
+@dataclass(frozen=True)
+class StayTax:
+    """Per-passenger stay tax: `eur_per_pax_le` up to the threshold, `eur_per_pax_gt` above."""
+
+    threshold_h: float
+    eur_per_pax_le: float
+    eur_per_pax_gt: float
+
+    def eur(self, stay_h: float, pax: float) -> float:
+        """Tax of a stay of `stay_h` hours; "<=" holds up to threshold + 1e-9."""
+        rate = self.eur_per_pax_le if stay_h <= self.threshold_h + _EPS_H else self.eur_per_pax_gt
+        return rate * pax
+
+
+def _leg_eur(leg: LegEconomics, sail_h: float, eua_eur: float) -> float:
+    """Fuel + ETS of propulsion and hotel at sea, as :func:`evaluate_schedule` computes them."""
+    prop, hotel = leg.prop_fuel_t(sail_h), leg.hotel_t_per_h * sail_h
+    return float(
+        prop * (leg.prop.eur_per_t + eua_eur * leg.prop.cf * leg.ets_factor)
+        + hotel * (leg.hotel.eur_per_t + eua_eur * leg.hotel.cf * leg.ets_factor)
+    )
+
+
+def _stay_eur(stay: CallEconomics, stay_h: float, eua_eur: float) -> float:
+    """Berth fuel + ETS of a stay of `stay_h` hours."""
+    return float(
+        stay.hotel_t_per_h
+        * stay_h
+        * (stay.fuel.eur_per_t + eua_eur * stay.fuel.cf * stay.ets_factor)
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class TimeGraph:
+    """The time-expanded graph: `labels[n]` = (call, "arr" | "dep", hour) of node n.
+
+    Call 0 is the departure port, call m the final arrival. `dep_legs[n]` is the economics of
+    the leg sailed from departure node n (None elsewhere).
+    """
+
+    labels: tuple[tuple[int, str, float], ...]
+    arcs: tuple[tuple[int, int, float], ...]
+    source: int
+    target: int
+    taxes: tuple[StayTax | None, ...]  # one per stay
+    pax: float
+    build_s: float
+    step_h: float
+    dep_legs: tuple[LegEconomics | None, ...]
+
+    @property
+    def negative_arcs(self) -> int:
+        """Number of arcs with a negative cost."""
+        return sum(1 for _, _, c in self.arcs if c < 0.0)
+
+
+def time_graph(
+    prob: ScheduleProblem,
+    slots: SlotEconomics,
+    *,
+    step_h: float,
+    taxes: Sequence[StayTax | None] | None = None,
+    pax: float = 0.0,
+) -> TimeGraph:
+    """Build the graph of `prob` on a `step_h` grid, the legs' economics from `slots`.
+
+    Raises:
+        ValueError: when `taxes` does not have one entry per stay, or step_h is invalid.
+        ScheduleInfeasible: when a leg has no safe departure slot at an admissible speed.
+    """
+    t0 = time.perf_counter()
+    m = len(prob.legs)
+    taxes_ = (None,) * (m - 1) if taxes is None else tuple(taxes)
+    if len(taxes_) != m - 1:
+        raise ValueError(f"{m} legs need {m - 1} taxes, got {len(taxes_)}")
+    arr_lo = np.append(prob.arr_lo_h, prob.t_end_h)
+    arr_hi = np.append(prob.arr_hi_h, prob.t_end_h)
+    dep_lo = np.insert(prob.dep_lo_h, 0, prob.dep0_h)
+    dep_hi = np.insert(prob.dep_hi_h, 0, prob.dep0_h)
+    labels: list[tuple[int, str, float]] = []
+    dep_legs: list[LegEconomics | None] = []
+    arr_nodes: dict[int, list[tuple[int, float]]] = {}
+    dep_nodes: dict[int, list[tuple[int, float]]] = {}
+    for i in range(m + 1):
+        if i >= 1:
+            arr_nodes[i] = []
+            for h in slot_grid(arr_lo[i - 1], arr_hi[i - 1], step_h):
+                arr_nodes[i].append((len(labels), float(h)))
+                labels.append((i, "arr", float(h)))
+                dep_legs.append(None)
+        if i <= m - 1:
+            dep_nodes[i] = []
+            for h in slot_grid(dep_lo[i], dep_hi[i], step_h):
+                dep_nodes[i].append((len(labels), float(h)))
+                labels.append((i, "dep", float(h)))
+                dep_legs.append(slots(i + 1, float(h)))
+    arcs: list[tuple[int, int, float]] = []
+    for k in range(1, m + 1):
+        leg = prob.legs[k - 1]
+        t_min, t_max = leg.nm / prob.v_max_kn[k - 1] - _EPS_H, leg.nm / prob.v_min_kn + _EPS_H
+        found = False
+        for u, tau in dep_nodes[k - 1]:
+            econ = dep_legs[u]
+            if econ is None:
+                continue
+            for v, tau2 in arr_nodes[k]:
+                if t_min <= tau2 - tau <= t_max:
+                    arcs.append((u, v, _leg_eur(econ, tau2 - tau, prob.eua_eur)))
+                    found = True
+        if not found:
+            raise ScheduleInfeasible(
+                f"M2-DAG : aucun créneau de départ sûr à une vitesse admissible pour le leg {k} "
+                f"({leg.a} → {leg.b})"
+            )
+    for i in range(1, m):
+        stay, w, tax = prob.stays[i - 1], prob.shore_value_eur_per_h[i - 1], taxes_[i - 1]
+        for u, tau in arr_nodes[i]:
+            for v, tau2 in dep_nodes[i]:
+                h = tau2 - tau
+                if h < prob.min_stay_h[i - 1] - _EPS_H:
+                    continue
+                cost = _stay_eur(stay, h, prob.eua_eur) - float(w) * h
+                if tax is not None:
+                    cost += tax.eur(h, pax)
+                arcs.append((u, v, cost))
+    return TimeGraph(
+        labels=tuple(labels),
+        arcs=tuple(arcs),
+        source=dep_nodes[0][0][0],
+        target=arr_nodes[m][0][0],
+        taxes=taxes_,
+        pax=pax,
+        build_s=time.perf_counter() - t0,
+        step_h=step_h,
+        dep_legs=tuple(dep_legs),
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class DagSchedule:
+    """Shortest path of a :class:`TimeGraph`: the hours, the chosen economics and the costs."""
+
+    dep_h: np.ndarray  # (m,) D_0..D_{m-1}
+    arr_h: np.ndarray  # (m,) A_1..A_m
+    legs: tuple[LegEconomics, ...]  # economics of each leg's chosen departure slot
+    path_eur: float  # shortest path length
+    cost: ScheduleCost  # evaluate_schedule on the chosen hours and economics
+    tax_eur: float
+    solve_s: float  # the ranks solve alone
+
+
+def solve_dag(prob: ScheduleProblem, graph: TimeGraph) -> DagSchedule:
+    """Shortest source-target path by ranks, read back as a schedule.
+
+    Raises:
+        ScheduleInfeasible: when the target is unreached.
+    """
+    t0 = time.perf_counter()
+    pi, pred = rank_shortest_path(len(graph.labels), graph.arcs, graph.source)
+    solve_s = time.perf_counter() - t0
+    if not np.isfinite(pi[graph.target]):
+        raise ScheduleInfeasible(
+            f"M2-DAG : aucun horaire au pas de {graph.step_h * 60:g} min ne relie le départ à "
+            "l'arrivée finale"
+        )
+    path = [graph.target]
+    while path[-1] != graph.source:
+        path.append(int(pred[path[-1]]))
+    path.reverse()
+    dep = np.array([graph.labels[n][2] for n in path if graph.labels[n][1] == "dep"])
+    arr = np.array([graph.labels[n][2] for n in path if graph.labels[n][1] == "arr"])
+    legs = tuple(
+        econ
+        for n in path
+        if graph.labels[n][1] == "dep" and (econ := graph.dep_legs[n]) is not None
+    )
+    tax = sum(
+        t.eur(dep[i] - arr[i - 1], graph.pax) for i, t in enumerate(graph.taxes, start=1) if t
+    )
+    return DagSchedule(
+        dep_h=dep,
+        arr_h=arr,
+        legs=legs,
+        path_eur=float(pi[graph.target]),
+        cost=evaluate_schedule(replace(prob, legs=legs), dep_h=dep, arr_h=arr),
+        tax_eur=float(tax),
+        solve_s=solve_s,
+    )
