@@ -64,6 +64,11 @@ dag:
   bracket_tangents: [3, 5, 9, 17, 33]   # nested J of the E2 bracketing (spec §9.1)
   bracket_steps_min: [60, 30, 15, 7.5]  # nested Δ of E2
 
+recovery:
+  delays_h: [2, 4, 6]   # departure delays tried by shift_call [H] modelling choice
+  shorten_h: [2, 4]     # stay reductions tried by shorten_stay [H] modelling choice
+  substitutes: 3        # nearest compatible ports tried by substitute_call [H] modelling choice
+
 pareto:
   points: 11                           # epsilon points of the hours-ashore front (spec §6)
   comfort_h_max_m: [5.0, 4.5, 4.0, 3.5]  # H_max grid of the comfort front [H] company policy

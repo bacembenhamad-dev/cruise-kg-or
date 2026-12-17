@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag compare shell
+.PHONY: build up down lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -56,6 +56,9 @@ simplex:      ## hand simplex vs HiGHS: make simplex SCENARIO=calm
 
 dag:          ## M2-DAG vs PL and E2 bracketing: make dag SCENARIO=calm
 	$(RUN) dev uv run python -m cruise.models.dag_check $(SCENARIO) $(ARGS)
+
+recover:      ## M3 schedule recovery: make recover SCENARIO=calm ARGS="--closed BCN"
+	$(RUN) dev uv run python -m cruise.models.recover $(SCENARIO) $(ARGS)
 
 compare:      ## compare two saved runs: make compare ARGS="<run_a> <run_b>" (or ARGS=--list)
 	$(RUN) dev uv run python -m cruise.models.compare $(ARGS)
