@@ -59,6 +59,11 @@ schedule:
   tol_h: 0.25             # stop when no hour moves by 15 min or more (spec §3)
   shore_power_ports: []   # shore power at these berths in July 2026 not verified (assumed none)
 
+dag:
+  step_min: 15                          # Δ of the time graph (spec §4 M2-DAG)
+  bracket_tangents: [3, 5, 9, 17, 33]   # nested J of the E2 bracketing (spec §9.1)
+  bracket_steps_min: [60, 30, 15, 7.5]  # nested Δ of E2
+
 pareto:
   points: 11                           # epsilon points of the hours-ashore front (spec §6)
   comfort_h_max_m: [5.0, 4.5, 4.0, 3.5]  # H_max grid of the comfort front [H] company policy
