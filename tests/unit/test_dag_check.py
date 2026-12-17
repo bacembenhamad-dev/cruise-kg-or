@@ -30,6 +30,7 @@ def test_main_prints_the_dag_and_writes_the_csvs(monkeypatch, capsys, tmp_path, 
         "Rangs = Bellman-Ford",
         "Encadrement E2 (météo figée au point fixe)",
         "Taxe de croisière (€)",
+        "Arcs élagués (H_max / W_max) par leg : 0, 0, 0, 0, 0, 0",
     ):
         assert line in out
     assert out.index("Scénario calm") < out.index("Écart PL / coût exact") < out.index("M2-DAG")
@@ -51,10 +52,12 @@ def test_main_with_a_high_w_has_negative_arcs(monkeypatch, capsys, tmp_path, cal
 @pytest.mark.unit
 def test_main_exits_when_no_slot_is_safe(monkeypatch, capsys, tmp_path, calm_plan):
     _patched(monkeypatch, tmp_path, calm_plan)
-    monkeypatch.setattr("cruise.models.dag_check.retimed_slots", lambda *a, **k: lambda k_, t: None)
+    monkeypatch.setattr(
+        "cruise.models.dag_check.retimed_slots", lambda *a, **k: lambda k_, t, h: None
+    )
     with pytest.raises(SystemExit) as err:
         main(["calm"])
-    assert err.value.code == 1 and "M2-DAG : aucun créneau de départ sûr" in capsys.readouterr().out
+    assert err.value.code == 1 and "M2-DAG : aucun couple de créneaux" in capsys.readouterr().out
 
 
 @pytest.mark.unit

@@ -118,7 +118,7 @@ def test_slot_economics_move_the_departure(cm):
     prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO)
     static = solve_dag(prob, time_graph(prob, static_slots(prob), step_h=0.25))
 
-    def costly_late(k, t):
+    def costly_late(k, t, sail_h):
         leg = prob.legs[k - 1]
         return replace(leg, fuel_coef=3.0 * leg.fuel_coef) if k == 2 and t > 23.0 else leg
 
@@ -127,10 +127,27 @@ def test_slot_economics_move_the_departure(cm):
     assert dag.legs[1].fuel_coef == prob.legs[1].fuel_coef
 
 
-def test_a_leg_without_safe_slot_is_infeasible(cm):
-    prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO)
-    with pytest.raises(ScheduleInfeasible, match="leg 2"):
-        time_graph(prob, lambda k, t: None if k == 2 else prob.legs[k - 1], step_h=0.25)
+def test_time_graph_prunes_and_counts_unsafe_arcs(calm_problem):
+    cut = calm_problem.legs[0].nm / 14.0  # leg 1 arcs slower than 14 kn are "unsafe"
+
+    def slots(k, tau, sail_h):
+        return None if k == 1 and sail_h > cut else calm_problem.legs[k - 1]
+
+    g = time_graph(calm_problem, slots, step_h=0.25)
+    assert g.unsafe_arcs[0] > 0 and all(n == 0 for n in g.unsafe_arcs[1:])
+    for u, v, _ in g.arcs:
+        (cu, ku, tu), (cv, kv, tv) = g.labels[u], g.labels[v]
+        if (cu, ku, cv, kv) == (0, "dep", 1, "arr"):
+            assert tv - tu <= cut + 1e-9
+
+
+def test_a_leg_without_a_safe_arc_is_infeasible(calm_problem):
+    with pytest.raises(ScheduleInfeasible, match="aucun couple de créneaux"):
+        time_graph(
+            calm_problem,
+            lambda k, tau, h: None if k == 2 else calm_problem.legs[k - 1],
+            step_h=0.25,
+        )
 
 
 def test_tax_step_lengthens_the_stay(cm):

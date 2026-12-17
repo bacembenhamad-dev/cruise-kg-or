@@ -1,10 +1,10 @@
 """M2-DAG: the cruise schedule as a shortest path in a time-expanded graph (course Ch7 ranks).
 
 Nodes are (call, "arr" | "dep", hour) on a Δ-grid of each window. A sail arc (leg k, τ → τ′) costs
-`leg_eur` of leg k sailed in τ′−τ h with the economics of departure slot τ; a stay arc (call i,
-τ → τ″) costs `stay_eur` of h = τ″−τ, minus w_i·h, plus the stay tax. With static slots and no
-tax a path's length is exactly `evaluate_schedule(...).total_eur`. Stay arcs go negative when
-w_i exceeds the berth cost per hour, which the ranks handle (the graph is acyclic).
+`leg_eur` of leg k sailed in τ′−τ h with the economics of that arc, re-timed at its own speed; a
+stay arc (call i, τ → τ″) costs `stay_eur` of h = τ″−τ, minus w_i·h, plus the stay tax. With static
+slots and no tax a path's length is exactly `evaluate_schedule(...).total_eur`. Stay arcs go
+negative when w_i exceeds the berth cost per hour, which the ranks handle (the graph is acyclic).
 """
 
 import time
@@ -24,15 +24,15 @@ from cruise.models.m2_lp import (
     solve_schedule,
 )
 from cruise.models.ranks import rank_shortest_path
-from cruise.models.routing import LegRouter, retime_route
+from cruise.models.routing import LegRoute, LegRouter, retime_route
 from cruise.models.schedule import CruisePlan, M2Settings
 from cruise.weather.sampling import GraphWeather
 
 _EPS_H = 1e-9  # slack on the grid ends, the speed bounds, the minimum stay and the tax threshold
 
 SlotEconomics = Callable[
-    [int, float], LegEconomics | None
-]  # (leg k, departure hour); None = unsafe
+    [int, float, float], LegEconomics | None
+]  # (leg k, departure hour τ, sail hours τ′ − τ); None = unsafe
 
 
 def slot_grid(lo: float, hi: float, step_h: float) -> np.ndarray:
@@ -50,8 +50,8 @@ def slot_grid(lo: float, hi: float, step_h: float) -> np.ndarray:
 
 
 def static_slots(prob: ScheduleProblem) -> SlotEconomics:
-    """Weather frozen at the fixed point: every departure hour has the leg's own economics."""
-    return lambda k, _dep_h: prob.legs[k - 1]
+    """Weather frozen at the fixed point: every arc has the leg's own economics."""
+    return lambda k, _dep_h, _sail_h: prob.legs[k - 1]
 
 
 @dataclass(frozen=True)
@@ -79,15 +79,16 @@ def retimed_slots(
     h_max_m: float,
     w_max_kn: float,
 ) -> SlotEconomics:
-    """Weather per departure slot: leg k's fixed-point path re-flown at τ with its own speed.
+    """Weather per sail arc: leg k's fixed-point path re-flown from τ at v = nm / sail_h.
 
-    Returns None for a slot whose re-timed route breaks `h_max_m` / `w_max_kn`. Results are
-    cached per (k, τ). A `SnapshotError` (hour outside the weather window) is not caught.
+    Returns None for an arc whose re-timed route breaks `h_max_m` / `w_max_kn`. Results are
+    cached per (k, τ, sail_h). A `SnapshotError` (hour outside the weather window) is not caught.
     """
-    cache: dict[tuple[int, float], LegEconomics | None] = {}
+    cache: dict[tuple[int, float, float], LegEconomics | None] = {}
 
-    def slots(k: int, dep_h: float) -> LegEconomics | None:
-        if (k, dep_h) not in cache:
+    def slots(k: int, dep_h: float, sail_h: float) -> LegEconomics | None:
+        key = (k, dep_h, sail_h)
+        if key not in cache:
             route = plan.routes[k - 1]
             retimed = retime_route(
                 router,
@@ -95,19 +96,53 @@ def retimed_slots(
                 cm,
                 route,
                 t_dep_h=dep_h,
-                v_kn=route.v_kn,
+                v_kn=route.nm / sail_h,
                 ets_factor=ets[k],
                 h_max_m=h_max_m,
                 w_max_kn=w_max_kn,
             )
-            cache[k, dep_h] = (
+            cache[key] = (
                 leg_economics(cm, retimed, k, ets[k], settings.p_hotel_mw)
                 if retimed.within_limits
                 else None
             )
-        return cache[k, dep_h]
+        return cache[key]
 
     return slots
+
+
+def retime_chosen(
+    plan: CruisePlan,
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    dag: "DagSchedule",
+    *,
+    ets: dict[int, float],
+    h_max_m: float,
+    w_max_kn: float,
+) -> list[LegRoute]:
+    """Each leg's fixed-point path re-flown at the chosen departure hour and speed (nm / sail h).
+
+    A `SnapshotError` (hour outside the weather window) is not caught.
+    """
+    out = []
+    for k, route in enumerate(plan.routes, start=1):
+        dep, arr = float(dag.dep_h[k - 1]), float(dag.arr_h[k - 1])
+        out.append(
+            retime_route(
+                router,
+                gw,
+                cm,
+                route,
+                t_dep_h=dep,
+                v_kn=route.nm / (arr - dep),
+                ets_factor=ets[k],
+                h_max_m=h_max_m,
+                w_max_kn=w_max_kn,
+            )
+        )
+    return out
 
 
 def unsafe_legs(
@@ -123,28 +158,11 @@ def unsafe_legs(
 ) -> list[int]:
     """1-based legs of the chosen schedule that break `h_max_m` / `w_max_kn` at their real hours.
 
-    Slots are pruned at the fixed-point speed (:func:`retimed_slots`), but the sail arc picked by
-    the shortest path may use any admissible speed. Each leg's fixed-point path is re-flown from
-    its chosen departure hour at the speed the schedule really uses (nm / sailing time).
-    A `SnapshotError` (hour outside the weather window) is not caught.
+    Arcs are already pruned at their own speed (:func:`retimed_slots`), so this is an independent
+    re-check of :func:`retime_chosen`. A `SnapshotError` is not caught.
     """
-    bad = []
-    for k, route in enumerate(plan.routes, start=1):
-        dep, arr = float(dag.dep_h[k - 1]), float(dag.arr_h[k - 1])
-        retimed = retime_route(
-            router,
-            gw,
-            cm,
-            route,
-            t_dep_h=dep,
-            v_kn=route.nm / (arr - dep),
-            ets_factor=ets[k],
-            h_max_m=h_max_m,
-            w_max_kn=w_max_kn,
-        )
-        if not retimed.within_limits:
-            bad.append(k)
-    return bad
+    legs = retime_chosen(plan, router, gw, cm, dag, ets=ets, h_max_m=h_max_m, w_max_kn=w_max_kn)
+    return [k for k, r in enumerate(legs, start=1) if not r.within_limits]
 
 
 def taxes_by_stay(df: pd.DataFrame, stays: Sequence[CallEconomics]) -> list[StayTax | None]:
@@ -190,8 +208,9 @@ def _stay_eur(stay: CallEconomics, stay_h: float, eua_eur: float) -> float:
 class TimeGraph:
     """The time-expanded graph: `labels[n]` = (call, "arr" | "dep", hour) of node n.
 
-    Call 0 is the departure port, call m the final arrival. `dep_legs[n]` is the economics of
-    the leg sailed from departure node n (None elsewhere).
+    Call 0 is the departure port, call m the final arrival. `sail_legs[(u, v)]` is the economics
+    of the sail arc u → v; `unsafe_arcs[k-1]` counts leg k's admissible-speed arcs the slots
+    returned None for.
     """
 
     labels: tuple[tuple[int, str, float], ...]
@@ -202,7 +221,8 @@ class TimeGraph:
     pax: float
     build_s: float
     step_h: float
-    dep_legs: tuple[LegEconomics | None, ...]
+    sail_legs: dict[tuple[int, int], LegEconomics]
+    unsafe_arcs: tuple[int, ...]
 
     @property
     def negative_arcs(self) -> int:
@@ -222,7 +242,7 @@ def time_graph(
 
     Raises:
         ValueError: when `taxes` does not have one entry per stay, or step_h is invalid.
-        ScheduleInfeasible: when a leg has no safe departure slot at an admissible speed.
+        ScheduleInfeasible: when a leg has no safe (τ, τ′) arc at an admissible speed.
     """
     t0 = time.perf_counter()
     m = len(prob.legs)
@@ -234,7 +254,6 @@ def time_graph(
     dep_lo = np.insert(prob.dep_lo_h, 0, prob.dep0_h)
     dep_hi = np.insert(prob.dep_hi_h, 0, prob.dep0_h)
     labels: list[tuple[int, str, float]] = []
-    dep_legs: list[LegEconomics | None] = []
     arr_nodes: dict[int, list[tuple[int, float]]] = {}
     dep_nodes: dict[int, list[tuple[int, float]]] = {}
     for i in range(m + 1):
@@ -243,30 +262,32 @@ def time_graph(
             for h in slot_grid(arr_lo[i - 1], arr_hi[i - 1], step_h):
                 arr_nodes[i].append((len(labels), float(h)))
                 labels.append((i, "arr", float(h)))
-                dep_legs.append(None)
         if i <= m - 1:
             dep_nodes[i] = []
             for h in slot_grid(dep_lo[i], dep_hi[i], step_h):
                 dep_nodes[i].append((len(labels), float(h)))
                 labels.append((i, "dep", float(h)))
-                dep_legs.append(slots(i + 1, float(h)))
     arcs: list[tuple[int, int, float]] = []
+    sail_legs: dict[tuple[int, int], LegEconomics] = {}
+    unsafe = [0] * m
     for k in range(1, m + 1):
         leg = prob.legs[k - 1]
         t_min, t_max = leg.nm / prob.v_max_kn[k - 1] - _EPS_H, leg.nm / prob.v_min_kn + _EPS_H
         found = False
         for u, tau in dep_nodes[k - 1]:
-            econ = dep_legs[u]
-            if econ is None:
-                continue
             for v, tau2 in arr_nodes[k]:
                 if t_min <= tau2 - tau <= t_max:
+                    econ = slots(k, tau, tau2 - tau)
+                    if econ is None:
+                        unsafe[k - 1] += 1
+                        continue
                     arcs.append((u, v, _leg_eur(econ, tau2 - tau, prob.eua_eur)))
+                    sail_legs[u, v] = econ
                     found = True
         if not found:
             raise ScheduleInfeasible(
-                f"M2-DAG : aucun créneau de départ sûr à une vitesse admissible pour le leg {k} "
-                f"({leg.a} → {leg.b})"
+                f"M2-DAG : aucun couple de créneaux (départ, arrivée) sûr à une vitesse "
+                f"admissible pour le leg {k} ({leg.a} → {leg.b})"
             )
     for i in range(1, m):
         stay, w, tax = prob.stays[i - 1], prob.shore_value_eur_per_h[i - 1], taxes_[i - 1]
@@ -288,7 +309,8 @@ def time_graph(
         pax=pax,
         build_s=time.perf_counter() - t0,
         step_h=step_h,
-        dep_legs=tuple(dep_legs),
+        sail_legs=sail_legs,
+        unsafe_arcs=tuple(unsafe),
     )
 
 
@@ -326,9 +348,9 @@ def solve_dag(prob: ScheduleProblem, graph: TimeGraph) -> DagSchedule:
     dep = np.array([graph.labels[n][2] for n in path if graph.labels[n][1] == "dep"])
     arr = np.array([graph.labels[n][2] for n in path if graph.labels[n][1] == "arr"])
     legs = tuple(
-        econ
-        for n in path
-        if graph.labels[n][1] == "dep" and (econ := graph.dep_legs[n]) is not None
+        graph.sail_legs[u, v]
+        for u, v in zip(path, path[1:])
+        if graph.labels[u][1] == "dep" and graph.labels[v][1] == "arr"
     )
     tax = sum(
         t.eur(dep[i] - arr[i - 1], graph.pax) for i, t in enumerate(graph.taxes, start=1) if t

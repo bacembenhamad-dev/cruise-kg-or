@@ -224,6 +224,7 @@ def main(argv: list[str] | None = None) -> None:
     ranks_ok = abs(z - float(pi_bf[graph.target])) <= RANK_TOL * max(1.0, abs(z))
     print(f"Graphe temporel au pas de {step_min:g} min (w = {w:g} €/h, {pax:g} passagers)")
     print(f"Nœuds : {len(graph.labels)} ; Arcs : {len(graph.arcs)}")
+    print(f"Arcs élagués (H_max / W_max) par leg : {', '.join(map(str, graph.unsafe_arcs))}")
     print(f"Arcs négatifs : {graph.negative_arcs}")
     print(
         f"Construction (s) : {graph.build_s:.3f} ; Rangs (s) : {dag.solve_s:.3f} ; "
