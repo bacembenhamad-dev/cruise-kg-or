@@ -110,6 +110,43 @@ def retimed_slots(
     return slots
 
 
+def unsafe_legs(
+    plan: CruisePlan,
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    dag: "DagSchedule",
+    *,
+    ets: dict[int, float],
+    h_max_m: float,
+    w_max_kn: float,
+) -> list[int]:
+    """1-based legs of the chosen schedule that break `h_max_m` / `w_max_kn` at their real hours.
+
+    Slots are pruned at the fixed-point speed (:func:`retimed_slots`), but the sail arc picked by
+    the shortest path may use any admissible speed. Each leg's fixed-point path is re-flown from
+    its chosen departure hour at the speed the schedule really uses (nm / sailing time).
+    A `SnapshotError` (hour outside the weather window) is not caught.
+    """
+    bad = []
+    for k, route in enumerate(plan.routes, start=1):
+        dep, arr = float(dag.dep_h[k - 1]), float(dag.arr_h[k - 1])
+        retimed = retime_route(
+            router,
+            gw,
+            cm,
+            route,
+            t_dep_h=dep,
+            v_kn=route.nm / (arr - dep),
+            ets_factor=ets[k],
+            h_max_m=h_max_m,
+            w_max_kn=w_max_kn,
+        )
+        if not retimed.within_limits:
+            bad.append(k)
+    return bad
+
+
 def taxes_by_stay(df: pd.DataFrame, stays: Sequence[CallEconomics]) -> list[StayTax | None]:
     """Stay taxes from the KG rows (Q10), one entry per stay, matched on `seq` (stay i = seq i).
 

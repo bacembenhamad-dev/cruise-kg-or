@@ -72,12 +72,16 @@ def test_dag_is_the_best_grid_schedule(cm):
     prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO)
     dag = solve_dag(prob, time_graph(prob, static_slots(prob), step_h=0.5))
     assert dag.cost.total_eur == pytest.approx(_brute_force_two(prob, 0.5), rel=1e-12)
+    exact = evaluate_schedule(prob, dep_h=dag.dep_h, arr_h=dag.arr_h).total_eur
+    assert dag.path_eur == pytest.approx(exact, rel=1e-9, abs=1e-9)
 
 
 def test_dag_is_never_below_the_refined_lp(cm):
     prob = _three(cm)
     lp = solve_schedule(replace(prob, refine=True))
     dag = solve_dag(prob, time_graph(prob, static_slots(prob), step_h=0.25))
+    exact = evaluate_schedule(prob, dep_h=dag.dep_h, arr_h=dag.arr_h).total_eur
+    assert dag.path_eur == pytest.approx(exact, rel=1e-9, abs=1e-9)
     assert dag.cost.total_eur >= lp.objective_eur * (1 - 1e-12)
 
 

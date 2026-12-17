@@ -25,6 +25,7 @@ from cruise.models.m2_dag import (
     solve_dag,
     taxes_by_stay,
     time_graph,
+    unsafe_legs,
 )
 from cruise.models.m2_lp import (
     ScheduleInfeasible,
@@ -124,7 +125,8 @@ def main(argv: list[str] | None = None) -> None:
     tax, the graph size and timings, ranks vs Bellman-Ford and the E2 bracketing. Writes
     outputs/<stem>_schedule.csv and outputs/<stem>_bracket.csv.
 
-    Exits with status 1 when the plan or the graph is infeasible, when the ranks and
+    Exits with status 1 when the plan or the graph is infeasible, when the chosen schedule breaks
+    H_max / W_max at its real speeds, when the ranks and
     Bellman-Ford disagree or when the E2 bracketing is violated.
     """
     from cruise.kg.driver import get_driver
@@ -181,6 +183,16 @@ def main(argv: list[str] | None = None) -> None:
     except ScheduleInfeasible as exc:
         print(exc)
         sys.exit(1)
+    bad = unsafe_legs(
+        plan, c.router, c.gw, c.cm, dag, ets=c.ets, h_max_m=c.h_max_m, w_max_kn=c.w_max_kn
+    )
+    if bad:
+        names = ", ".join(f"{k} ({prob.legs[k - 1].a} → {prob.legs[k - 1].b})" for k in bad)
+        print(
+            "M2-DAG : l'horaire retenu dépasse H_max / W_max aux vitesses réelles "
+            f"sur le(s) leg(s) {names}"
+        )
+        sys.exit(1)
     t0 = time.perf_counter()
     pi_bf, _ = bellman_ford(len(graph.labels), graph.arcs, graph.source)
     bf_s = time.perf_counter() - t0
@@ -192,6 +204,20 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Coût exact DAG (€) : {dag.cost.total_eur:.2f}")
     print(f"Écart DAG − PL (€) : {dag.cost.total_eur - lp_cost.total_eur:.2f}")
     print(f"Taxe de croisière (€) : DAG {dag.tax_eur:.2f} ; PL aux mêmes taux {lp_tax:.2f}")
+    pl_obj, dag_obj = lp_cost.total_eur + lp_tax, dag.cost.total_eur + dag.tax_eur
+    print(f"Objectif avec taxe PL (€) : {pl_obj:.2f}")
+    print(f"Objectif avec taxe DAG (€) : {dag_obj:.2f}")
+    print(f"Écart avec taxe DAG − PL (€) : {dag_obj - pl_obj:.2f}")
+    if w != 0.0:
+        print(
+            "dont valeur à terre −w·h PL / DAG (€) : "
+            f"{-lp_cost.shore_value_eur:.2f} / {-dag.cost.shore_value_eur:.2f}"
+        )
+        print(
+            "Coût monétaire (carburant + ETS + quai) PL / DAG (€) : "
+            f"{lp_cost.total_eur + lp_cost.shore_value_eur:.2f} / "
+            f"{dag.cost.total_eur + dag.cost.shore_value_eur:.2f}"
+        )
     print(f"Heures à terre PL / DAG : {lp_cost.ashore_h:.2f} / {dag.cost.ashore_h:.2f}")
 
     z = dag.path_eur
