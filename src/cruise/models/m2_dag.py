@@ -21,6 +21,7 @@ from cruise.models.m2_lp import (
     ScheduleInfeasible,
     ScheduleProblem,
     evaluate_schedule,
+    solve_schedule,
 )
 from cruise.models.ranks import rank_shortest_path
 from cruise.models.routing import LegRouter, retime_route
@@ -303,4 +304,44 @@ def solve_dag(prob: ScheduleProblem, graph: TimeGraph) -> DagSchedule:
         cost=evaluate_schedule(replace(prob, legs=legs), dep_h=dep, arr_h=arr),
         tax_eur=float(tax),
         solve_s=solve_s,
+    )
+
+
+BRACKET_COLUMNS = ["Méthode", "Paramètre", "Coût (€)", "Écart à OPT (€)", "Écart relatif"]
+_BRACKET_RTOL = 1e-9
+
+
+def bracket(
+    prob: ScheduleProblem, *, tangents: Sequence[int], steps_h: Sequence[float]
+) -> pd.DataFrame:
+    """E2: PL_J <= OPT <= DAG_Δ on static slots, no tax. OPT is the refined LP's exact cost."""
+    rows: list[tuple[str, str, float]] = []
+    for j in tangents:
+        lp = solve_schedule(replace(prob, tangents=j, refine=False))
+        rows.append(("PL tangentes", f"J = {j}", lp.objective_eur))
+    refined = solve_schedule(replace(prob, refine=True))
+    opt = evaluate_schedule(prob, dep_h=refined.dep_h, arr_h=refined.arr_h).total_eur
+    rows.append(("PL affiné", f"J = {prob.tangents} + affinage", refined.objective_eur))
+    rows.append(("OPT", "coût exact du PL affiné", opt))
+    slots = static_slots(prob)
+    for step_h in steps_h:
+        dag = solve_dag(prob, time_graph(prob, slots, step_h=step_h))
+        rows.append(("DAG", f"Δ = {step_h * 60:g} min", dag.cost.total_eur))
+    df = pd.DataFrame(rows, columns=["Méthode", "Paramètre", "Coût (€)"])
+    df["Écart à OPT (€)"] = df["Coût (€)"] - opt
+    df["Écart relatif"] = df["Écart à OPT (€)"] / opt
+    return df[BRACKET_COLUMNS]
+
+
+def bracket_ok(df: pd.DataFrame) -> bool:
+    """True when every PL_J <= OPT, every DAG_Δ >= the refined LP, PL rises and DAG falls."""
+    cost = lambda name: df.loc[df["Méthode"] == name, "Coût (€)"].to_numpy(float)  # noqa: E731
+    pl, dag = cost("PL tangentes"), cost("DAG")
+    opt, refined = cost("OPT")[0], cost("PL affiné")[0]
+    slack = _BRACKET_RTOL * abs(opt)
+    return bool(
+        np.all(pl <= opt + slack)
+        and np.all(dag >= refined - slack)
+        and np.all(np.diff(pl) >= -slack)
+        and np.all(np.diff(dag) <= slack)
     )

@@ -7,7 +7,10 @@ import pytest
 
 from cruise.models.bellman_ford import bellman_ford
 from cruise.models.m2_dag import (
+    BRACKET_COLUMNS,
     StayTax,
+    bracket,
+    bracket_ok,
     slot_grid,
     solve_dag,
     static_slots,
@@ -150,3 +153,19 @@ def test_taxes_by_stay_rejects_a_mismatched_port_or_seq(calm_problem):
         taxes_by_stay(STAY_TAX_2026.assign(port_id="LGO"), calm_problem.stays)
     with pytest.raises(ValueError, match="seq"):
         taxes_by_stay(STAY_TAX_2026.assign(seq=9), calm_problem.stays)
+
+
+def test_bracket_holds_on_the_calm_cruise(calm_problem):
+    df = bracket(calm_problem, tangents=(3, 5, 9, 17, 33), steps_h=(1.0, 0.5, 0.25, 0.125))
+    assert list(df.columns) == BRACKET_COLUMNS and len(df) == 11
+    assert bracket_ok(df)
+    pl = df[df["Méthode"] == "PL tangentes"]["Écart à OPT (€)"]
+    dag = df[df["Méthode"] == "DAG"]["Écart à OPT (€)"]
+    assert (pl <= 1e-6).all() and (dag >= -1e-6).all()
+    assert abs(pl.iloc[-1]) <= abs(pl.iloc[0]) and dag.iloc[-1] <= dag.iloc[0]
+
+
+def test_bracket_ok_rejects_a_dag_below_the_lp(calm_problem):
+    df = bracket(calm_problem, tangents=(3, 5), steps_h=(1.0, 0.5))
+    df.loc[df["Méthode"] == "DAG", "Coût (€)"] = 0.0
+    assert not bracket_ok(df)
