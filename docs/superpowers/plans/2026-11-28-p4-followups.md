@@ -4,7 +4,7 @@ Minor findings from the P4 task reviews and the final whole-branch review, defer
 
 ## Before P10
 
-- **Exact time-expanded M1 routing, or an infeasibility check for NoRoute (I1).** Today a NoRoute means that M1 found no route with the arcs pruned at its estimated passage hours of pass p. It is not a proof of infeasibility: an independent time-expanded check found later-arriving detours where M1 reports NoRoute. Plan it with P7, which builds the same acyclic (node, t) graph, solved with the Ch7 rank algorithm.
+- **Exact time-expanded M1 routing, or an infeasibility check for NoRoute (I1).** Today a NoRoute means that M1 found no route with the arcs pruned at its estimated passage hours of pass p. It is not a proof of infeasibility: an independent time-expanded check found later-arriving detours where M1 reports NoRoute. Plan it with P7, which builds the same acyclic (node, t) graph, solved with the Ch7 rank algorithm. → P7: `ranks.py` exists; the (node, hour) graph is still to build, see the P7 follow-ups.
 - A NoRoute on one leg aborts the whole itinerary run (no table, no map). For E3, print the other legs and mark the infeasible one.
 - The column "Coût carburant + ETS (€)" includes the comfort penalty when lambda_C > 0. Rename or split it before the P6 sweep.
 - Missing weather is costed as calm (rho = 1), so Dijkstra can be drawn into data gaps.
@@ -58,4 +58,4 @@ Final: minor (deferred): CLI lives in models/ with lazy kg/viz imports; Path("se
 
 - v̄ comes from the published schedule: Pub. 151 nm divided by the published sailing time, LIV-MRS the assumed mean of the other five legs. M2 (P5) replaces these speeds.
 - Weather is read at the hourly nearest index (`index_at` rounding, floor(offset + 0.5)), at each node's nearest lattice point within 40 nm.
-- Departure hours are fixed. Waiting belongs to M2-DAG / M3.
+- Departure hours are fixed. Waiting belongs to M2-DAG / M3. → P7: departure hours inside the windows are now chosen by M2-DAG (`make dag`); D_0 stays fixed.

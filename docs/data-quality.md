@@ -219,3 +219,72 @@ The Q10, Q11 and Q21 rows are from the `calm` run. The `mistral_2025_03` run pri
 - No expectation was missed: no gap above 1e-6, no time above 2 s, cycle length 6.
 - The random-LP test compares 100 optimal values against HiGHS, plus 15 infeasible and 15 unbounded LPs (same generator, seed 20261216).
 - Each run writes `outputs/simplex_<scenario>[_hmax<value>][_<egcs>].csv` (git-ignored, full precision).
+
+## 2026-12-17 — M2-DAG and E2 bracketing (P7)
+
+Measured on 2026-12-17 with the code of commit 220f326: `make dag SCENARIO=calm`, `make dag SCENARIO=mistral_2025_03`, `make dag SCENARIO=calm ARGS="--w 5000"` and `make dag SCENARIO=calm ARGS="--window-tol 2"` (Neo4j already seeded, 28 saved runs untouched: `make dag` only reads). Hybrid scrubber, H_max = `h_safe_m` = 5 m, ±1 h windows (±2 h for the last run), Δ = 15 min, w = 0 €/h and 4 488 passengers unless stated. Values are copied from the run output; times are one run each under Docker, not benchmarks. All four runs exit 0, print "Rangs = Bellman-Ford" and pass the E2 checks. Gaps to OPT and DAG − PL gaps are **[C]** (differences of printed values).
+
+**What the DAG is and what it is not.**
+- **D3, re-timing instead of re-routing.** The spec asks for M1 re-run per slot. The path of each leg stays the one of the M1 ↔ M2 fixed point; at each departure slot the path is re-flown with the weather of that hour and the limits re-read (a slot breaking H_max / W_max is pruned). Reason: `make route SCENARIO=mistral_2025_03` took 6.3 s wall for 6 legs on 2026-12-17 against 1.1 s for a bare container start, so about 46 re-routings would miss the demo's < 2 s.
+- **D_0 is fixed.** The Marseille departure is fixed by the itinerary, so leg 1 has a single departure slot and no departure choice.
+- **Tax constant by default.** With ±1 h windows the Barcelona stay is at most 12 h, so the tax is 6 €/pax for every path (4 488 × 6 = 26 928 €, printed). It steps down to 4 €/pax only for a stay above 12 h, which `--window-tol 2` allows. The column assignment of the two rates is inferred from the source row `BOE_2026_6642` (confidence medium); the passenger count 4 488 is **[H]** (double-occupancy berths, `pax_max` 5 714 as the uncertainty).
+- **w = 0 by default**, the M2-PL objective; `--w` sets one uniform value of an hour ashore, an assumption **[H]**.
+
+**E2 bracket, `calm`** (cost in EUR, tax excluded; Écart = row − OPT):
+
+| Méthode | Paramètre | Coût (€) | Écart à OPT (€) | Écart relatif |
+|---|---|---|---|---|
+| PL tangentes | J = 3 | 602932.83 | -4596.60 | -0.757% |
+| PL tangentes | J = 5 | 605037.46 | -2491.98 | -0.410% |
+| PL tangentes | J = 9 | 606601.88 | -927.55 | -0.153% |
+| PL tangentes | J = 17 | 607395.81 | -133.62 | -0.022% |
+| PL tangentes | J = 33 | 607505.15 | -24.28 | -0.004% |
+| PL affiné | J = 12 + affinage | 607529.43 | 0.00 | -0.000% |
+| OPT | coût exact du PL affiné | 607529.43 | 0.00 | 0.000% |
+| DAG | Δ = 60 min | 607559.44 | 30.01 | 0.005% |
+| DAG | Δ = 30 min | 607559.44 | 30.01 | 0.005% |
+| DAG | Δ = 15 min | 607554.20 | 24.76 | 0.004% |
+| DAG | Δ = 7.5 min | 607529.58 | 0.14 | 0.000% |
+
+**E2 bracket, `mistral_2025_03`:**
+
+| Méthode | Paramètre | Coût (€) | Écart à OPT (€) | Écart relatif |
+|---|---|---|---|---|
+| PL tangentes | J = 3 | 618676.00 | -5850.16 | -0.937% |
+| PL tangentes | J = 5 | 621693.64 | -2832.52 | -0.454% |
+| PL tangentes | J = 9 | 623567.54 | -958.62 | -0.153% |
+| PL tangentes | J = 17 | 624371.71 | -154.45 | -0.025% |
+| PL tangentes | J = 33 | 624498.80 | -27.36 | -0.004% |
+| PL affiné | J = 12 + affinage | 624526.16 | 0.00 | -0.000% |
+| OPT | coût exact du PL affiné | 624526.16 | 0.00 | 0.000% |
+| DAG | Δ = 60 min | 624643.50 | 117.34 | 0.019% |
+| DAG | Δ = 30 min | 624571.13 | 44.96 | 0.007% |
+| DAG | Δ = 15 min | 624543.19 | 17.03 | 0.003% |
+| DAG | Δ = 7.5 min | 624528.18 | 2.01 | 0.000% |
+
+On both scenarios every PL_J is below OPT and non-decreasing in J, every DAG_Δ is above the refined LP objective, and the DAG falls as Δ halves (on `calm`, Δ = 60 and 30 min give the same cost, 607559.44; non-increasing holds). The refined LP is 12 tangents plus refinement (12 solves on `calm`, 13 on `mistral_2025_03`), the M1 ↔ M2 fixed point converges in 2 passes with a 0.00 h gap, and the LP-to-exact-cost gap is 0.00%.
+
+**DAG against LP at Δ = 15 min** (exact costs, tax excluded):
+
+| Scénario | Coût exact PL (€) | Coût exact DAG (€) | Écart DAG − PL (€) **[C]** | Heures à terre PL / DAG | Taxe DAG (€) |
+|---|---|---|---|---|---|
+| `calm` | 607529.43 | 607554.20 | 24.76 | 49.00 / 49.00 | 26 928 |
+| `mistral_2025_03` | 624526.16 | 624548.31 | 22.15 | 49.00 / 49.00 | 26 928 |
+
+The DAG picks quarter-hour slots, so it lands a few tens of EUR above the continuous LP: the slot grid's price, shrinking with Δ (0.14 € at 7.5 min on `calm`, 2.01 € on `mistral_2025_03`). The schedules differ by at most 0.12 h on any departure or arrival (a quarter-hour rounding; leg 1 and the Barcelona stay are identical).
+
+**Graph sizes and times** (one run each):
+
+| Run | Nœuds | Arcs | Arcs négatifs | Construction (s) | Rangs (s) | Bellman-Ford (s) | `make dag` wall (s) |
+|---|---|---|---|---|---|---|---|
+| `calm` | 92 | 567 | 0 | 0.010 | 0.000 | 0.001 | 8.3 |
+| `mistral_2025_03` | 92 | 567 | 0 | 0.010 | 0.000 | 0.002 | 7.7 |
+| `calm`, `--w 5000` | 92 | 567 | 190 | 0.010 | 0.000 | 0.001 | 7.5 |
+| `calm`, `--window-tol 2` | 172 | 1949 | 0 | 0.019 | 0.001 | 0.005 | 7.4 |
+
+- **Targets met.** The ranks time prints 0.000 s (under the spec's 0.1 s) and the graph build 0.010 s (under the demo's 2 s). Bellman-Ford takes 1 to 5 ms, so the speed-up of its list version is not needed. The wall time of the whole command (7.4 to 8.3 s) is dominated by the M1 ↔ M2 fixed point before the graph (bare container start 1.1 s, 6 legs routed in 6.3 s, D3), not by the DAG.
+- **`--w 5000`** (w **[H]**, an arbitrary large value to force negative arcs): 190 of 567 arcs are negative (the stay arcs with w above the berth cost per hour), ranks still equal Bellman-Ford (the DAG needs no non-negativity), and the E2 checks hold. OPT falls to 358408.61 € and the DAG exact cost is 358443.34 € (gap 34.73 € **[C]**); hours ashore rise to 52.88 (PL) and 53.00 (DAG), and leg 1 now arrives at 12.35 h (PL) / 12.25 h (DAG) (faster, 15.22 and 15.35 kn).
+- **`--window-tol 2`** (the BCN tax step): the DAG keeps the Barcelona stay at 12.25 h (arrival 12.75 h, departure 25.00 h), above the 12 h threshold, so its tax is 4 €/pax = 17 952 € against 26 928 € at the PL's schedule (BCN stay 10.00 h, 6 €/pax). Its cost without tax is 614015.63 € against 605584.18 € for the PL (gap 8431.46 €), but the tax saves 8976 €, so with the tax the DAG is 544.55 € cheaper (631967.63 € against 632512.18 €, **[C]**). Hours ashore: 49.00 (PL) / 51.25 (DAG). The E2 bracket (static slots, no tax) holds: DAG_Δ above OPT 605584.18 € by 165.36, 27.52, 22.27 and 1.62 € for Δ = 60, 30, 15 and 7.5 min.
+- **Schedules saved?** No: `make dag` writes CSVs only; saving DAG runs in the graph is a follow-up (P9).
+
+`make dag` writes `outputs/dag_<scenario>[_w<W>][_tol<T>][_step<S>]_{schedule,bracket}.csv` (git-ignored); the four runs above wrote the `calm`, `mistral_2025_03`, `calm_w5000` and `calm_tol2` pairs.

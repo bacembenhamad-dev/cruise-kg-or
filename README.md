@@ -44,6 +44,7 @@ docs/            → design spec and implementation plans
 | `make schedule SCENARIO=<id> ARGS="--h-max 4.2 --egcs open_loop"` | Horaire M2-PL, after `make up` and `make seed` (Q2, Q8, Q9 from Neo4j): M1 routes and the LP schedule (fixed point), run header + legs, calls, totals and value-of-hour tables + `outputs/m2_<id>[_hmax<M>][_<egcs>]_{legs,calls,totals,duals}.csv`; NoRoute and "aucun horaire ne respecte les fenêtres" exit 1 and are results, not proofs; `--save` stores the run in the graph (see P6) |
 | `make pareto SCENARIO=<id> ARGS="--comfort --save"` | Pareto fronts (P6), after `make up` and `make seed`: the M2 base plan, then the ε front of total cost vs hours ashore and, with `--comfort`, the comfort front of total cost vs allowed maximum Hs + `outputs/pareto_<id>[_hmax<M>][_<egcs>]_{front,comfort}.csv`; `--points N` sets the ε points (default `pareto.points`), `--save` stores every point in the graph |
 | `make simplex SCENARIO=<id>` | Hand simplex vs HiGHS (P5b), after `make up` and `make seed`: the Série 1 LPs (Q10, Q11, Q21) and the M2 LP of the scenario, z, gap, pivots and ms of each solver, the Q21 cycle line and strong duality + `outputs/simplex_<id>[_hmax<M>][_<egcs>].csv`; HiGHS stays the solver |
+| `make dag SCENARIO=<id> ARGS="--step-min 15 --w 0 --window-tol 1"` | Horaire M2-DAG (P7), after `make up` and `make seed` (Q2, Q8, Q9 and Q10 stay taxes from Neo4j): the M1 ↔ M2 fixed point, then the shortest path (rank algorithm) on the (node, hour) graph against the LP, ranks vs Bellman-Ford and the E2 bracketing + `outputs/dag_<id>[_w<W>][_tol<T>][_step<S>]_{schedule,bracket}.csv`; `--step-min` is the grid step in minutes (default `dag.step_min`, 15), `--w` the value of an hour ashore in EUR/h (**[H]**, default `shore_value_eur_per_h` = 0), `--window-tol` the half-width of the departure windows in hours (default the parameter `window_tol_h`, 1 h), plus `--h-max` and `--egcs` as for `make schedule`; exits 1 on "Rangs ≠ Bellman-Ford" or a violated bracket |
 | `make compare ARGS="<run_a> <run_b>"` | Two saved runs side by side (parameters, totals, legs, value of an hour); `ARGS=--list` lists the saved runs |
 | `make shell` | Bash inside the dev container |
 
@@ -84,6 +85,43 @@ Measured on 2026-12-16 (hybrid scrubber, H_max = 5 m):
 On the cruise LP the check confirms the optimal value and strong duality, not the per-row duals: the LP is dual-degenerate, so the hand simplex ends at a different optimal dual than HiGHS (marginals differ by up to 983.74 on `calm` and 1564.49 on `mistral_2025_03`, measured in `docs/data-quality.md`, hand simplex entry; see also the P5 entry on solver-dependent window-row duals). `make simplex` exits 1 if a row disagrees with HiGHS.
 
 HiGHS stays the pipeline's solver: the hand simplex only checks it, it is not used by `make schedule`, `make pareto` or the saved runs.
+
+## M2-DAG (P7)
+```bash
+make dag SCENARIO=calm
+make dag SCENARIO=mistral_2025_03
+make dag SCENARIO=calm ARGS="--w 5000"          # negative arcs (w is an assumption)
+make dag SCENARIO=calm ARGS="--window-tol 2"    # the Barcelona tax step
+```
+
+**The graph.** Nodes are (call, hour): each call's departure window is cut into a grid of step Δ (15 min by default; D_0 and the final arrival are single nodes). A sail arc goes from a departure slot to an arrival slot of the next call with the cost of the leg flown in that time; a stay arc goes from an arrival slot to a departure slot with the berth cost of the stay, minus `w` per hour ashore, plus the Barcelona cruise tax. The graph is acyclic by construction, so the shortest path is found by the rank algorithm (Ch7), in one pass over the nodes in rank order, and the result is checked against Bellman-Ford. With no tax and static slots the path length is exactly the M2 objective, which is what lets E2 bracket the optimum: tangent LPs below, DAG grids above.
+
+**Deviation from the spec (D3).** The spec says "M1 relancé par créneau". Re-routing at every slot is too slow (a `make route` of the 6 legs took 6.3 s wall on 2026-12-17, a bare container start 1.1 s, so about 46 re-routings would miss the < 2 s demo target), so the path of each leg stays the one of the M1 ↔ M2 fixed point and is re-timed at each departure slot (weather and limits re-read at that hour, a slot that breaks H_max / W_max is pruned). D_0 (Marseille) is fixed by the itinerary, so leg 1 has a single departure slot.
+
+**Barcelona tax.** Read from the graph (Q10): 6 EUR/pax for a stay of at most 12 h, 4 EUR/pax above. The column assignment (≤ 12 h → 6, > 12 h → 4) is inferred from the source row `BOE_2026_6642` (confidence medium), not read from a published tariff table. Passengers: 4 488 (double-occupancy berths of `BV_MERAVIGLIA`, **[H]**). With the default ±1 h windows the Barcelona stay is at most 12 h, so the tax is a constant 6 EUR/pax; `--window-tol 2` lets the stay exceed 12 h and shows the step. `w` is 0 by default, which is the M2-PL objective.
+
+Measured on 2026-12-17 (hybrid scrubber, H_max = 5 m, Δ = 15 min), `calm`. E2 bracket, cost in EUR (**[C]** gaps to OPT):
+
+| Méthode | Paramètre | Coût (€) | Écart à OPT (€) |
+|---|---|---|---|
+| PL tangentes | J = 3 | 602932.83 | -4596.60 |
+| PL tangentes | J = 5 | 605037.46 | -2491.98 |
+| PL tangentes | J = 9 | 606601.88 | -927.55 |
+| PL tangentes | J = 17 | 607395.81 | -133.62 |
+| PL tangentes | J = 33 | 607505.15 | -24.28 |
+| PL affiné | J = 12 + affinage | 607529.43 | 0.00 |
+| OPT (coût exact du PL affiné) | | 607529.43 | 0.00 |
+| DAG | Δ = 60 min | 607559.44 | 30.01 |
+| DAG | Δ = 30 min | 607559.44 | 30.01 |
+| DAG | Δ = 15 min | 607554.20 | 24.76 |
+| DAG | Δ = 7.5 min | 607529.58 | 0.14 |
+
+| Scénario | Coût exact PL (€) | Coût exact DAG (€) | Écart DAG − PL (€) **[C]** | Nœuds / arcs | Construction (s) | Rangs (s) | Bellman-Ford (s) |
+|---|---|---|---|---|---|---|---|
+| `calm` | 607529.43 | 607554.20 | 24.76 | 92 / 567 | 0.010 | 0.000 | 0.001 |
+| `mistral_2025_03` | 624526.16 | 624548.31 | 22.15 | 92 / 567 | 0.010 | 0.000 | 0.002 |
+
+Ranks and Bellman-Ford agree on all four runs, the E2 checks hold, and the ranks time (printed 0.000 s) and the build time (0.010 s) are under the spec's 0.1 s and the demo's 2 s. The whole `make dag` takes 7.4 to 8.3 s wall (one run each), almost all of it the M1 ↔ M2 fixed point that precedes the graph. Details and the `--w 5000` and `--window-tol 2` runs: `docs/data-quality.md`.
 
 ## Data and attribution
 Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*.
