@@ -19,6 +19,7 @@ from cruise.data.fleet import (
     load_ports,
     load_ship,
 )
+from cruise.data.recovery_rules import load_recovery_rules
 from cruise.data.regulations import load_regulations
 from cruise.data.seed_files import SEED_DIR, load_sources, read_seed_csv
 from cruise.kg.driver import apply_schema, get_driver
@@ -37,6 +38,8 @@ SEEDED_NODES = (
     ("WeatherZone", "id"),
     ("Waypoint", "id"),
     ("Scenario", "id"),
+    ("Situation", "id"),
+    ("Measure", "id"),
 )
 
 
@@ -83,6 +86,7 @@ def _collect(seed_dir: Path, route_id: str) -> dict:
                 "arr_h": b.arr_h,
             }
         )
+    situations, measures = load_recovery_rules(seed_dir)
     itinerary_sources = sorted(set(read_seed_csv(Path(seed_dir) / ITINERARY_FILE)["source_id"]))
     return {
         "sources": load_sources(seed_dir).to_dict("records"),
@@ -94,12 +98,19 @@ def _collect(seed_dir: Path, route_id: str) -> dict:
         "regulations": regs,
         "legs": legs,
         "route_sources": itinerary_sources,
+        "situations": [
+            {"id": s.id, "name": s.name, "trigger": s.trigger, "measures": list(s.measures)}
+            for s in situations
+        ],
+        "measures": [asdict(m) for m in measures],
         "keys": {
             "Source": [s["id"] for s in load_sources(seed_dir).to_dict("records")],
             "Ship": [ship.imo],
             "Port": list(ports["id"]),
             "PortConstraint": list(cons["id"]),
             "Regulation": [r["id"] for r in regs],
+            "Situation": [s.id for s in situations],
+            "Measure": [m.id for m in measures],
         },
     }
 
@@ -111,7 +122,7 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
     )
     tx.run(
         "MATCH (a)-[x:SOURCED_FROM|HAS_CONSTRAINT|APPLIES_TO|SUBJECT_TO"
-        "|SEA_LANE|ACCESS|IN_ZONE|CONDITIONS]->(b) WHERE a.seeded AND b.seeded DELETE x"
+        "|SEA_LANE|ACCESS|IN_ZONE|CONDITIONS|RECOMMENDS]->(b) WHERE a.seeded AND b.seeded DELETE x"
     )
     for label, key in SEEDED_NODES:  # fixed internal names, not user input
         tx.run(
@@ -162,6 +173,18 @@ def _write(tx: ManagedTransaction, d: dict, route_id: str, year: int) -> None:
         "UNWIND $rows AS r UNWIND r.applies_to AS pid "
         "MATCH (g:Regulation {id: r.id}), (p:Port {id: pid}) MERGE (g)-[:APPLIES_TO]->(p)",
         rows=d["regulations"],
+    )
+    tx.run(
+        "UNWIND $rows AS r MERGE (m:Measure {id: r.id}) "
+        "SET m.action = r.action, m.model_edit = r.model_edit, m.seeded = true",
+        rows=d["measures"],
+    )
+    tx.run(
+        "UNWIND $rows AS r MERGE (s:Situation {id: r.id}) "
+        "SET s.name = r.name, s.trigger = r.trigger, s.seeded = true WITH s, r "
+        "UNWIND range(0, size(r.measures) - 1) AS i "
+        "MATCH (m:Measure {id: r.measures[i]}) MERGE (s)-[:RECOMMENDS {rank: i + 1}]->(m)",
+        rows=d["situations"],
     )
     write_geo(tx, d["geo"])
     tx.run(

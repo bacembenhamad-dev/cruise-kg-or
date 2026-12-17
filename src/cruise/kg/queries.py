@@ -1,4 +1,10 @@
-"""Decision queries on the knowledge graph (spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q7, Q8, Q9)."""
+"""Decision queries on the knowledge graph.
+
+Spec §5.2: Q1, Q2-ETS, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11.
+"""
+
+from collections.abc import Sequence
+from typing import NamedTuple
 
 import pandas as pd
 from neo4j import Driver
@@ -13,6 +19,12 @@ PROVENANCE_KEYS = {
     "Route": "id",
     "Leg": "id",
 }
+# Cypher fragments of the ETS phase-in of $year, shared by Q2, Q9 and Q11 (`g` is EU_ETS).
+_PHASE_KNOWN = (
+    "[i IN range(0, size(g.phase_in_years) - 1) "
+    "WHERE g.phase_in_years[i] <= $year | g.phase_in_values[i]] AS known "
+)
+_PHASE_VALUE = "CASE WHEN size(known) = 0 THEN 0.0 ELSE known[-1] END AS ph "
 
 
 def _frame(records: list[dict], nullable: tuple[str, ...]) -> pd.DataFrame:
@@ -45,7 +57,8 @@ def compatible_ports(driver: Driver, imo: int, ukc_m: float) -> pd.DataFrame:
     optimistic the most lenient; `conflict` marks ports where the sources disagree on the answer.
 
     Returns:
-        DataFrame with port_id, name, ok_conservative, ok_optimistic, conflict, reason.
+        DataFrame with port_id, name, ok_conservative, ok_optimistic, conflict, reason and
+        ships_per_day (float, the strictest daily cap across sources; NaN when none).
 
     Raises:
         ValueError: if no Ship has this IMO number.
@@ -80,6 +93,7 @@ def compatible_ports(driver: Driver, imo: int, ukc_m: float) -> pd.DataFrame:
                 "ok_optimistic": ok_opt,
                 "conflict": ok_cons != ok_opt,
                 "reason": reason,
+                "ships_per_day": float(lo.get("ships_per_day", float("nan"))),
             }
         )
     return _frame(out, nullable=("reason",))
@@ -100,10 +114,10 @@ def leg_ets_factors(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
         "MATCH (g:Regulation {id: 'EU_ETS'}) "
         "OPTIONAL MATCH (s:Ship)-[:ASSIGNED_TO]->(r) "
         "WITH h.seq AS seq, a, b, g, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, "
-        "     [i IN range(0, size(g.phase_in_years) - 1) "
-        "      WHERE g.phase_in_years[i] <= $year | g.phase_in_values[i]] AS known "
-        "WITH seq, a, b, g, subject, CASE WHEN size(known) = 0 THEN 0.0 ELSE known[-1] END AS ph "
-        "RETURN seq, a.id AS dep, b.id AS arr, "
+        + _PHASE_KNOWN
+        + "WITH seq, a, b, g, subject, "
+        + _PHASE_VALUE
+        + "RETURN seq, a.id AS dep, b.id AS arr, "
         "  CASE WHEN NOT subject THEN 0.0 "
         "       WHEN a.eu AND b.eu THEN g.coverage_intra * ph "
         "       WHEN a.eu OR b.eu THEN g.coverage_extra * ph ELSE 0.0 END AS ets_factor "
@@ -299,11 +313,10 @@ def berth_rules(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
         "MATCH (g:Regulation {id: 'EU_ETS'}) "
         "OPTIONAL MATCH (s:Ship)-[:ASSIGNED_TO]->(r) "
         "WITH h.seq AS seq, p, g, s, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, "
-        "     [i IN range(0, size(g.phase_in_years) - 1) "
-        "      WHERE g.phase_in_years[i] <= $year | g.phase_in_values[i]] AS known "
-        "WITH seq, p, g, s, subject, "
-        "     CASE WHEN size(known) = 0 THEN 0.0 ELSE known[-1] END AS ph "
-        "RETURN seq, p.id AS port_id, "
+        + _PHASE_KNOWN
+        + "WITH seq, p, g, s, subject, "
+        + _PHASE_VALUE
+        + "RETURN seq, p.id AS port_id, "
         "  CASE WHEN NOT subject THEN 0.0 "
         "       WHEN p.eu THEN g.coverage_berth_eu * ph "
         "       ELSE g.coverage_berth_non_eu * ph END AS ets_factor, "
@@ -348,4 +361,112 @@ def stay_taxes(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
     return pd.DataFrame(
         [dict(r) for r in rows],
         columns=["seq", "port_id", "threshold_h", "eur_per_pax_le", "eur_per_pax_gt"],
+    )
+
+
+def situation_measures(driver: Driver) -> pd.DataFrame:
+    """Q6 — recovery measures the rules recommend for each situation, best first.
+
+    Returns:
+        DataFrame with situation_id, situation, trigger, measure_id, action, model_edit, rank
+        ordered by situation_id, rank.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (s:Situation)-[r:RECOMMENDS]->(m:Measure) "
+        "RETURN s.id AS situation_id, s.name AS situation, s.trigger AS trigger, "
+        "       m.id AS measure_id, m.action AS action, m.model_edit AS model_edit, "
+        "       r.rank AS rank "
+        "ORDER BY situation_id, rank"
+    )
+    cols = ["situation_id", "situation", "trigger", "measure_id", "action", "model_edit", "rank"]
+    return pd.DataFrame([dict(r) for r in rows], columns=cols)
+
+
+class ItineraryRules(NamedTuple):
+    """Q2, Q9 and Q10 results for one port sequence."""
+
+    legs: pd.DataFrame
+    berths: pd.DataFrame
+    taxes: pd.DataFrame
+
+
+def itinerary_rules(driver: Driver, imo: int, ports: Sequence[str], year: int) -> ItineraryRules:
+    """Q11 — Q2, Q9 and Q10 for any port sequence of one ship, without a stored Route.
+
+    Leg k runs from ports[k-1] to ports[k]; stay i is at ports[i], 0 < i < len(ports) - 1.
+    Same rules as Q2 (leg ETS share), Q9 (berth ETS share, open-loop ban) and Q10 (stay tax).
+
+    Returns:
+        ItineraryRules: legs (seq 1..m, Q2 columns), berths and taxes (seq 1..m-1, Q9/Q10 columns).
+
+    Raises:
+        ValueError: on fewer than 2 ports, an unknown port id or an unknown IMO.
+    """
+    ports = list(ports)
+    if len(ports) < 2:
+        raise ValueError(f"itinerary needs at least 2 ports, got {len(ports)}")
+    ships, _, _ = driver.execute_query("MATCH (s:Ship {imo: $imo}) RETURN s.imo AS imo", imo=imo)
+    if not ships:
+        raise ValueError(f"no Ship with imo {imo} in the graph (run `make seed`)")
+    known, _, _ = driver.execute_query(
+        "MATCH (p:Port) WHERE p.id IN $ports RETURN p.id AS id", ports=ports
+    )
+    unknown = sorted(set(ports) - {r["id"] for r in known})
+    if unknown:
+        raise ValueError(f"unknown port ids {unknown} (run `make seed`)")
+    legs, _, _ = driver.execute_query(
+        "MATCH (g:Regulation {id: 'EU_ETS'}), (s:Ship {imo: $imo}) "
+        "WITH g, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, "
+        + _PHASE_KNOWN
+        + "WITH g, subject, "
+        "     " + _PHASE_VALUE + "UNWIND range(1, size($ports) - 1) AS seq "
+        "MATCH (a:Port {id: $ports[seq - 1]}), (b:Port {id: $ports[seq]}) "
+        "RETURN seq, a.id AS dep, b.id AS arr, "
+        "  CASE WHEN NOT subject THEN 0.0 "
+        "       WHEN a.eu AND b.eu THEN g.coverage_intra * ph "
+        "       WHEN a.eu OR b.eu THEN g.coverage_extra * ph ELSE 0.0 END AS ets_factor "
+        "ORDER BY seq",
+        imo=imo,
+        ports=ports,
+        year=year,
+    )
+    berths, _, _ = driver.execute_query(
+        "MATCH (g:Regulation {id: 'EU_ETS'}), (s:Ship {imo: $imo}) "
+        "WITH g, s, EXISTS { (s)-[:SUBJECT_TO]->(g) } AS subject, " + _PHASE_KNOWN + "WITH g, s, "
+        "     subject, " + _PHASE_VALUE + "UNWIND range(1, size($ports) - 2) AS seq "
+        "MATCH (p:Port {id: $ports[seq]}) "
+        "RETURN seq, p.id AS port_id, "
+        "  CASE WHEN NOT subject THEN 0.0 "
+        "       WHEN p.eu THEN g.coverage_berth_eu * ph "
+        "       ELSE g.coverage_berth_non_eu * ph END AS ets_factor, "
+        "  EXISTS { MATCH (s)-[:SUBJECT_TO]->(b:Regulation {binding: true})-[:APPLIES_TO]->(p) "
+        "           WHERE b.open_loop_banned IS NOT NULL } AS open_loop_banned "
+        "ORDER BY seq",
+        imo=imo,
+        ports=ports,
+        year=year,
+    )
+    taxes, _, _ = driver.execute_query(
+        "UNWIND range(1, size($ports) - 2) AS seq "
+        "MATCH (p:Port {id: $ports[seq]}), (s:Ship {imo: $imo})"
+        "-[:SUBJECT_TO]->(g:Regulation {kind: 'fiscal', binding: true})-[:APPLIES_TO]->(p) "
+        "WHERE (g.in_force_from IS NULL OR toInteger(left(g.in_force_from, 4)) <= $year) "
+        "RETURN seq, p.id AS port_id, "
+        "  toFloat(g.stay_threshold_h) AS threshold_h, "
+        "  toFloat(g.eur_per_pax_le_12h) AS eur_per_pax_le, "
+        "  toFloat(g.eur_per_pax_gt_12h) AS eur_per_pax_gt "
+        "ORDER BY seq",
+        imo=imo,
+        ports=ports,
+        year=year,
+    )
+    return ItineraryRules(
+        pd.DataFrame([dict(r) for r in legs], columns=["seq", "dep", "arr", "ets_factor"]),
+        pd.DataFrame(
+            [dict(r) for r in berths], columns=["seq", "port_id", "ets_factor", "open_loop_banned"]
+        ),
+        pd.DataFrame(
+            [dict(r) for r in taxes],
+            columns=["seq", "port_id", "threshold_h", "eur_per_pax_le", "eur_per_pax_gt"],
+        ),
     )

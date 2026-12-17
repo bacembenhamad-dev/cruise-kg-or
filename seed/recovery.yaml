@@ -1,0 +1,23 @@
+# M3 recovery rules (spec §4 M3, §5.1): situation -> recommended measures -> model edit.
+# Modelling rules, not data. Actions after Brouer et al. 2013 (VSRP); structure after Peng et al. 2024.
+# No GROUNDED_IN: no seeded regulation grounds these situations (H_safe is company policy, h_safe_m).
+situations:
+  - id: STORM_LEG
+    name: Tempête sur un leg
+    trigger: "M1 ne trouve aucune route sous H_max / W_max aux heures publiées, ou la route dépasse ces limites"
+    measures: [KEEP, DELAY_DEPARTURE, SHORTEN_STAY, SKIP_CALL, SUBSTITUTE_CALL, SWAP_CALLS]
+  - id: PORT_CLOSED
+    name: Port fermé
+    trigger: "Port déclaré fermé (--closed) : hypothèse de scénario, aucune donnée de fermeture"
+    measures: [KEEP, SKIP_CALL, SUBSTITUTE_CALL]
+  - id: DRAFT_CONFLICT
+    name: Tirant d'eau contradictoire
+    trigger: "Q1 : escale conforme selon la source la plus permissive seulement"
+    measures: [KEEP, SUBSTITUTE_CALL, SKIP_CALL]
+measures:
+  - {id: KEEP, action: Conserver le plan, model_edit: keep}
+  - {id: DELAY_DEPARTURE, action: Retarder le départ et l'escale suivante, model_edit: shift_call}
+  - {id: SHORTEN_STAY, action: "Réduire l'escale (arrivée plus tardive)", model_edit: shorten_stay}
+  - {id: SKIP_CALL, action: Sauter l'escale, model_edit: skip_call}
+  - {id: SUBSTITUTE_CALL, action: Substituer un port compatible, model_edit: substitute_call}
+  - {id: SWAP_CALLS, action: Permuter deux escales adjacentes, model_edit: swap_calls}
