@@ -124,5 +124,5 @@
   min_gt: null
   applies_to: [BCN]
   in_force_from: "2026-04-01"
-  params: {eur_per_pax_le_12h: 6, eur_per_pax_gt_12h: 4, confidence: medium}
+  params: {stay_threshold_h: 12, eur_per_pax_le_12h: 6, eur_per_pax_gt_12h: 4, confidence: medium}
   source_id: BOE_2026_6642

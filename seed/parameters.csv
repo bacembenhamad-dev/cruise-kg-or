@@ -18,3 +18,5 @@ lambda_comf_eur_per_h,0,EUR/h,ASSUMPTION,2026-11-28,assumed,"sweep 0-20000; 0 = 
 usd_per_eur,1.1188,USD/EUR,ECB_EURFXREF_20261026,2026-10-26,verified,
 window_tol_h,1,h,ASSUMPTION,2026-11-28,assumed,"spec §8 (published ± 1 h); sweep {0; 2}"
 v_min_kn,10,kn,ASSUMPTION,2026-11-28,assumed,"lowest speed modelled; sets the tangent range (the windows bind first)"
+shore_value_eur_per_h,0,EUR/h,ASSUMPTION,2026-12-17,assumed,"value of an hour ashore w_i (spec §4); 0 = the M2-PL objective; spec §15.9 uses the ε-constraint; swept with make dag --w"
+pax_on_board,4488,pax,BV_MERAVIGLIA,2026-12-17,assumed,"double-occupancy berths taken as a full ship; pax_max 5714"

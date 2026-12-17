@@ -316,3 +316,36 @@ def berth_rules(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
     return pd.DataFrame(
         [dict(r) for r in rows], columns=["seq", "port_id", "ets_factor", "open_loop_banned"]
     )
+
+
+def stay_taxes(driver: Driver, route_id: str, year: int) -> pd.DataFrame:
+    """Q10 — per-stay passenger tax: threshold and the two per-passenger rates.
+
+    One row per call where leg `seq` arrives and leg `seq + 1` departs, for the stays whose port
+    a binding `fiscal` regulation APPLIES_TO that the assigned ship is SUBJECT_TO and that is in
+    force by `year` (same `in_force_from` test as the SUBJECT_TO seeding).
+
+    Returns:
+        DataFrame with seq, port_id, threshold_h, eur_per_pax_le, eur_per_pax_gt (floats) ordered
+        by seq.
+    """
+    rows, _, _ = driver.execute_query(
+        "MATCH (r:Route {id: $rid})-[h:HAS_LEG]->(:Leg)-[:ARRIVES_AT]->(p:Port), "
+        "      (r)-[h2:HAS_LEG]->(:Leg)-[:DEPARTS_FROM]->(p) "
+        "WHERE h2.seq = h.seq + 1 "
+        "MATCH (s:Ship)-[:ASSIGNED_TO]->(r), "
+        "      (s)-[:SUBJECT_TO]->(g:Regulation {kind: 'fiscal', binding: true})"
+        "-[:APPLIES_TO]->(p) "
+        "WHERE (g.in_force_from IS NULL OR toInteger(left(g.in_force_from, 4)) <= $year) "
+        "RETURN h.seq AS seq, p.id AS port_id, "
+        "  toFloat(g.stay_threshold_h) AS threshold_h, "
+        "  toFloat(g.eur_per_pax_le_12h) AS eur_per_pax_le, "
+        "  toFloat(g.eur_per_pax_gt_12h) AS eur_per_pax_gt "
+        "ORDER BY seq",
+        rid=route_id,
+        year=year,
+    )
+    return pd.DataFrame(
+        [dict(r) for r in rows],
+        columns=["seq", "port_id", "threshold_h", "eur_per_pax_le", "eur_per_pax_gt"],
+    )

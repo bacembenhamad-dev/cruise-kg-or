@@ -55,3 +55,10 @@ def test_usd_per_eur_is_the_ecb_rate():
     assert p.value == pytest.approx(1.1188)
     assert p.status == "verified"
     assert p.source_id == "ECB_EURFXREF_20261026"
+
+
+@pytest.mark.unit
+def test_dag_parameters_are_seeded():
+    p = load_parameters()
+    assert p["shore_value_eur_per_h"].value == 0 and p["pax_on_board"].value == 4488
+    assert p["pax_on_board"].status == "assumed"
