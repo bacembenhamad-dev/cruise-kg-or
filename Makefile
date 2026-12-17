@@ -3,7 +3,7 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 
-.PHONY: build up down lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare shell
+.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -11,8 +11,12 @@ build:      ## build the dev image
 up:         ## start Neo4j and wait until it is healthy
 	$(DC) up -d --wait neo4j
 
-down:       ## stop all services (data volume kept)
-	$(DC) down
+down:       ## stop all services incl. the dashboard (data volume kept)
+	$(DC) --profile app down
+
+app:        ## dashboard on http://localhost:8501 (after make up and make seed)
+	$(DC) --profile app up -d --build --wait app
+	@echo "Dashboard: http://localhost:8501"
 
 lock:       ## refresh uv.lock inside the container
 	$(DEV) uv lock

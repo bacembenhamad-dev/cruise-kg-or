@@ -16,6 +16,7 @@ make up                # Neo4j 5 Community, waits until healthy
 make test              # unit tests
 make test-int          # integration tests against Neo4j
 make seed              # load seed/ into the graph
+make app               # dashboard: http://localhost:8501
 ```
 
 Neo4j Browser: http://localhost:7474 (user `neo4j`, password from `.env`).

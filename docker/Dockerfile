@@ -18,9 +18,12 @@ RUN uv sync --frozen --no-dev || uv sync --no-dev
 FROM base AS dev
 RUN uv sync --frozen || uv sync
 
-# Dashboard image (Streamlit arrives in P9).
+# Dashboard image.
 FROM base AS app
 COPY src/ ./src/
 COPY conf/ ./conf/
 COPY seed/ ./seed/
-CMD ["uv", "run", "--no-sync", "python", "-c", "import cruise; print(cruise.__version__)"]
+COPY scenarios/ ./scenarios/
+COPY .streamlit/ ./.streamlit/
+EXPOSE 8501
+CMD ["uv", "run", "--no-sync", "streamlit", "run", "src/cruise/app/main.py"]
