@@ -50,6 +50,14 @@ def _first_failure(
     return next((c for c in CHECKS if not ok[c]), None)
 
 
+def is_seeded(driver: Driver, imo: int) -> bool:
+    """True when the graph holds the Ship with this IMO number (i.e. `make seed` has run)."""
+    rows, _, _ = driver.execute_query(
+        "MATCH (s:Ship {imo: $imo}) RETURN count(s) > 0 AS ok", imo=imo
+    )
+    return bool(rows[0]["ok"])
+
+
 def compatible_ports(driver: Driver, imo: int, ukc_m: float) -> pd.DataFrame:
     """Q1 — can the ship berth at each port?
 

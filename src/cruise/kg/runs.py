@@ -22,6 +22,7 @@ RUN_LIST_COLUMNS = [
     "ashore_h",
     "max_hs_m",
     "converged",
+    "params_hash",
 ]
 LEG_FLOATS = ("nm", "dep_h", "arr_h", "v_kn", "fuel_t", "co2_t", "eur", "ets_factor", "max_hs_m")
 
@@ -179,6 +180,7 @@ def list_runs(driver: Driver) -> pd.DataFrame:
     rows, _, _ = driver.execute_query(
         "MATCH (r:Route {run: true}) RETURN r.id AS run_id, r.kind AS kind, "
         "r.scenario_id AS scenario_id, r.total_eur AS total_eur, r.ashore_h AS ashore_h, "
-        "r.max_hs_m AS max_hs_m, r.converged AS converged ORDER BY run_id"
+        "r.max_hs_m AS max_hs_m, r.converged AS converged, r.params_hash AS params_hash "
+        "ORDER BY run_id"
     )
     return pd.DataFrame([dict(r) for r in rows], columns=RUN_LIST_COLUMNS)

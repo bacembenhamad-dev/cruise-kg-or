@@ -4,7 +4,13 @@ import pytest
 
 from cruise.data.fleet import load_itinerary, load_ports
 from cruise.data.regulations import ets_leg_factor, load_regulations
-from cruise.kg.queries import compatible_ports, leg_ets_factors, port_windows, provenance
+from cruise.kg.queries import (
+    compatible_ports,
+    is_seeded,
+    leg_ets_factors,
+    port_windows,
+    provenance,
+)
 
 ROUTE = "MSC-MERAVIGLIA-2026-07-20"
 IMO = 9760512
@@ -91,3 +97,8 @@ def test_provenance_rejects_unknown_label(seeded):
 def test_provenance_rejects_unknown_label_with_none_key(seeded):
     with pytest.raises(ValueError, match="label"):
         provenance(seeded, "Port {id: 'LGO'}) RETURN 'INJECTED' AS id //", None, "LGO")
+
+
+@pytest.mark.integration
+def test_is_seeded(seeded):
+    assert is_seeded(seeded, IMO)

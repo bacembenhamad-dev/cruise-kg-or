@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from cruise.kg.queries import is_seeded
 from cruise.kg.seed import seed_graph
 
 ROUTE = "MSC-MERAVIGLIA-2026-07-20"
@@ -72,3 +73,8 @@ def test_reseed_drops_rows_removed_from_seed(clean_db, tmp_path):
     seed_graph(clean_db, seed)
     q = "MATCH (c:PortConstraint) WHERE c.id ENDS WITH '|GPH_LAGOULETTE' RETURN count(c) AS c"
     assert _count(clean_db, q) == 0
+
+
+@pytest.mark.integration
+def test_is_not_seeded_on_an_empty_graph(clean_db):
+    assert not is_seeded(clean_db, 9760512)

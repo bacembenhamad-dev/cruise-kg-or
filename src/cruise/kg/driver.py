@@ -22,8 +22,8 @@ def get_driver(settings: Neo4jSettings | None = None) -> Driver:
     except Exception as exc:
         drv.close()
         raise RuntimeError(
-            f"cannot reach Neo4j at {s.uri} ({type(exc).__name__}): start it with `make up` "
-            "and check NEO4J_PASSWORD in .env"
+            f"Neo4j injoignable sur {s.uri} ({type(exc).__name__}) : lancez `make up` "
+            "et vérifiez NEO4J_PASSWORD dans .env"
         ) from exc
     return drv
 

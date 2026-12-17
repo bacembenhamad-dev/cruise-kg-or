@@ -1,9 +1,11 @@
-"""Sidebar widgets and the user's shared choice."""
+"""Sidebar widgets, the user's shared choice and small display helpers."""
 
 from typing import NamedTuple
 
 import streamlit as st
 
+from cruise.app import data
+from cruise.app.badges import STATUS_COLORS, STATUS_LABELS
 from cruise.app.texts import EGCS_LABELS, SCENARIO_LABELS, SIDEBAR_NOTE
 from cruise.config import load_config
 from cruise.data.seed_files import load_parameters
@@ -59,3 +61,17 @@ def choice() -> Choice:
         s.get("h_max_m", DEFAULT_CHOICE.h_max_m),
         s.get("egcs", DEFAULT_CHOICE.egcs),
     )
+
+
+def kpi(label: str, value: str, status: str, delta: str | None = None) -> None:
+    """A metric followed by its status badge (vérifié / calculé / hypothèse)."""
+    st.metric(label, value, delta)
+    st.badge(STATUS_LABELS[status], color=STATUS_COLORS[status])
+
+
+def stop_on_kg_problem() -> None:
+    """Show the knowledge-graph problem, if any, and stop the page there."""
+    problem = data.kg_problem()
+    if problem:
+        st.error(problem)
+        st.stop()

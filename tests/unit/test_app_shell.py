@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -8,10 +6,12 @@ from cruise.app.ui import DEFAULT_CHOICE
 from cruise.config import load_config
 from cruise.data.seed_files import load_parameters
 from cruise.weather.snapshot import load_scenarios
+from tests.app_helpers import APP
+from tests.app_helpers import fresh_caches as fresh_caches
 
 pytestmark = pytest.mark.unit
 
-MAIN = Path(__file__).resolve().parents[2] / "src/cruise/app/main.py"
+MAIN = APP / "main.py"
 
 
 def test_scenario_labels_cover_the_frozen_scenarios():

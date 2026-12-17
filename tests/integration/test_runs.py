@@ -127,3 +127,9 @@ def test_list_runs(seeded, rec, zones):
     t = list_runs(seeded)
     assert list(t.columns) == RUN_LIST_COLUMNS and rec.run_id in set(t["run_id"])
     assert "MSC-MERAVIGLIA-2026-07-20" not in set(t["run_id"])
+
+
+def test_list_runs_shows_the_params_hash(seeded, rec, zones):
+    save_run(seeded, rec, load_ship().imo, zones)
+    row = list_runs(seeded).set_index("run_id").loc[rec.run_id]
+    assert row["params_hash"] == rec.params_hash
