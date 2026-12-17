@@ -5,6 +5,7 @@ from cruise.app.texts import ENERGY_PARAMS, EQUATIONS, KG_HINT, SHIP_FACTS
 from cruise.kg.runs import RUN_LIST_COLUMNS
 from cruise.models.dijkstra import NoRoute
 from cruise.models.m2 import m2_context
+from cruise.models.m2_lp import ScheduleInfeasible
 from tests.app_helpers import fresh_caches as fresh_caches
 from tests.app_helpers import run_page
 from tests.constants import COMPAT_2026
@@ -134,3 +135,41 @@ def test_optimise_page_shows_a_saved_front_point(
     assert not at.exception
     assert at.selectbox(key="pareto_point")
     assert any(m.label == "Pente duale (€/h)" for m in at.metric)
+
+
+def _front_runs(*stems):
+    return pd.DataFrame(
+        [
+            [f"{R}:pareto:{s}:eps{e}", "pareto", "calm", 1000.0 + e, float(e), 3.0, True, f"{s}{e}"]
+            for s in stems
+            for e in (49, 50)
+        ],
+        columns=RUN_LIST_COLUMNS,
+    )
+
+
+def test_optimise_page_with_two_fronts_never_mixes_them(
+    monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land
+):
+    _live(
+        monkeypatch,
+        calm_ctx,
+        calm_plan,
+        legs,
+        land,
+        runs=_front_runs("m2_calm", "m2_calm_hmax4"),
+    )
+    monkeypatch.setattr("cruise.app.data.run", lambda rid: calm_rec)
+    at = run_page("optimise")
+    assert not at.exception and at.selectbox(key="pareto_front")
+    at.selectbox(key="pareto_front").select("m2_calm_hmax4").run()
+    assert not at.exception
+    pt = at.selectbox(key="pareto_point")
+    assert len(pt.options) == 2 and ":pareto:m2_calm_hmax4:" in pt.value
+
+
+def test_optimise_page_when_m2_is_infeasible(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land, plan=ScheduleInfeasible("leg 2"))
+    at = run_page("optimise")
+    assert not at.exception
+    assert at.error[0].value.startswith("M2 : aucun horaire")

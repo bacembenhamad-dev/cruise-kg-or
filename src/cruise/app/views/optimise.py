@@ -6,7 +6,7 @@ import streamlit as st
 
 from cruise.app import data, ui
 from cruise.app.badges import kpi_status
-from cruise.app.model import pareto_fronts, resolve_lp, run_legs_table
+from cruise.app.model import clicked_run_id, pareto_fronts, resolve_lp, run_legs_table
 from cruise.app.texts import FIXED_ROUTES, HIGHS_DUALS, NO_FRONT, WEIGHTED_SUM, fr_num
 from cruise.models.m2 import (
     HOUR_LEGEND,
@@ -113,12 +113,25 @@ else:
         )
     )
     fig.update_layout(xaxis_title="Heures à terre", yaxis_title="Coût total (€)", margin={"t": 20})
-    event = st.plotly_chart(fig, on_select="rerun", selection_mode="points", key="pareto_chart")
     ids = list(front["run_id"])
+
+    def follow_click() -> None:
+        hit = clicked_run_id(st.session_state["pareto_chart"].selection, ids)
+        if hit:
+            st.session_state["pareto_point"] = hit
+
+    st.plotly_chart(
+        fig,
+        on_select=follow_click,
+        selection_mode="points",
+        key="pareto_chart",
+    )
     label = {
         r.run_id: f"ε = {r.ashore_h:.2f} h — {fr_num(r.total_eur)} €"
         for r in front.itertuples(index=False)
     }
+    if st.session_state.get("pareto_point") not in ids:
+        st.session_state.pop("pareto_point", None)
     picked = st.selectbox(
         "Point du front",
         ids,
@@ -126,11 +139,6 @@ else:
         format_func=label.get,
         key="pareto_point",
     )
-    clicked = event.selection.points
-    if clicked:
-        cd = clicked[0].get("customdata")
-        cd = cd[0] if isinstance(cd, list | tuple) else cd
-        picked = cd if cd in ids else picked
     rec = data.run(picked)
     cols = st.columns(4)
     for col, key in zip(cols, ("total_eur", "ashore_h", "max_hs_m"), strict=False):

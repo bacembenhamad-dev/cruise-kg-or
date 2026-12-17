@@ -3,6 +3,7 @@ import pytest
 
 from cruise.app.model import (
     RUN_LEG_COLUMNS,
+    clicked_run_id,
     hour_window,
     pareto_fronts,
     resolve_lp,
@@ -79,3 +80,17 @@ def test_pareto_fronts_never_mix_configurations():
 def test_run_legs_table(calm_rec):
     df = run_legs_table(calm_rec)
     assert list(df.columns) == RUN_LEG_COLUMNS and len(df) == len(calm_rec.legs)
+
+
+@pytest.mark.parametrize(
+    ("selection", "expected"),
+    [
+        ({"points": [{"customdata": "a"}]}, "a"),
+        ({"points": [{"customdata": ["b"]}]}, "b"),
+        ({"points": []}, None),
+        ({}, None),
+        ({"points": [{"customdata": "zzz"}]}, None),
+    ],
+)
+def test_clicked_run_id(selection, expected):
+    assert clicked_run_id(selection, ["a", "b"]) == expected

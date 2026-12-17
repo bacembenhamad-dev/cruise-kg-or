@@ -70,6 +70,20 @@ def pareto_fronts(runs: pd.DataFrame, scenario: str) -> dict[str, pd.DataFrame]:
     return dict(sorted(fronts.items()))
 
 
+def clicked_run_id(selection, ids: list[str]) -> str | None:
+    """The run id of the first clicked chart point (customdata scalar or list) if it is in `ids`.
+
+    `selection` is a Plotly selection state (a mapping with a "points" list).
+    """
+    points = selection.get("points") if selection else None
+    if not points:
+        return None
+    cd = points[0].get("customdata")
+    if isinstance(cd, list | tuple):
+        cd = cd[0] if cd else None
+    return cd if cd in ids else None
+
+
 def run_legs_table(rec: RunRecord) -> pd.DataFrame:
     """One French row per leg of a saved run."""
     rows = [
