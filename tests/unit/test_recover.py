@@ -135,3 +135,51 @@ def test_snapshot_error_exits_1(monkeypatch, capsys, tmp_path):
     with pytest.raises(SystemExit) as e:
         main(["calm"])
     assert e.value.code == 1 and "Météo hors de la fenêtre du scénario" in capsys.readouterr().out
+
+
+def test_other_closed_ports_stay_closed_and_the_note_says_so(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--closed", "BCN", "NAP"])
+    out = capsys.readouterr().out
+    note = (
+        "Les autres ports fermés restent fermés dans chaque option "
+        "(situations combinées non traitées) : "
+    )
+    assert out.count(note + "NAP") == 1 and out.count(note + "BCN") == 1
+
+
+def test_a_single_closure_has_no_note(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--closed", "BCN"])
+    assert "Les autres ports fermés" not in capsys.readouterr().out
+
+
+def test_repeated_closed_flags_keep_every_port(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--closed", "BCN", "--closed", "NAP", "--closed", "BCN"])
+    assert (tmp_path / "recover_calm_PORT_CLOSED_BCN_options.csv").exists()
+    assert (tmp_path / "recover_calm_PORT_CLOSED_NAP_options.csv").exists()
+
+
+def test_nothing_to_solve_with_storms_checked(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--situation", "STORM_LEG", "PORT_CLOSED"])
+    out = capsys.readouterr().out
+    assert "Aucune situation à traiter : le plan publié reste faisable sous ces hypothèses." in out
+
+
+def test_nothing_to_solve_without_storms_does_not_overclaim(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--situation", "PORT_CLOSED"])
+    out = capsys.readouterr().out
+    assert "Aucune des situations demandées n'est détectée." in out
+    assert "reste faisable" not in out
+
+
+def test_a_closed_port_off_the_itinerary_is_reported(monkeypatch, capsys, tmp_path):
+    _setup(monkeypatch, tmp_path)
+    main(["calm", "--closed", "PMI"])
+    assert (
+        "PMI n'est pas une escale intermédiaire du plan : fermeture sans effet sur l'itinéraire "
+        "(le port reste exclu des substitutions)."
+    ) in capsys.readouterr().out

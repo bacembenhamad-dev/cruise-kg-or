@@ -118,13 +118,14 @@ def evaluate_option(
         return _failed(option, INFEASIBLE, hard, ())
     try:
         legs = option_legs(option.calls, env.dm)
-    except ValueError as exc:
-        return _failed(
-            option,
-            INFEASIBLE,
-            f"horaire impossible : durée de navigation nulle ou négative ({exc})",
-            flags,
+    except ValueError:
+        a, b = next(
+            (p.port_id, c.port_id)
+            for p, c in zip(option.calls[:-1], option.calls[1:], strict=True)
+            if c.arr_h - p.dep_h <= 0
         )
+        reason = f"horaire impossible : durée de navigation nulle ou négative sur le leg {a} → {b}"
+        return _failed(option, INFEASIBLE, reason, flags)
     st = env.settings
     ets = ets_by_leg(rules.legs, legs)
     stays = call_economics(

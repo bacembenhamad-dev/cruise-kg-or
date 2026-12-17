@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from cruise.data.recovery_rules import SITUATION_IDS
 from cruise.models.legs import published_times
 from cruise.models.recovery import (
     FEASIBLE,
@@ -28,7 +29,6 @@ from cruise.models.recovery_eval import EvalEnv, evaluate_option, storm_situatio
 from cruise.weather.snapshot import SnapshotError
 
 OUT_DIR = Path("outputs")
-SITUATIONS = ("STORM_LEG", "PORT_CLOSED", "DRAFT_CONFLICT")
 OPTION_COLUMNS = [
     "Option",
     "Mesure",
@@ -65,6 +65,7 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--closed",
         nargs="+",
+        action="extend",
         default=[],
         metavar="PORT",
         help="ports fermés (hypothèse de scénario) ; le port de départ ne peut pas l'être",
@@ -72,7 +73,7 @@ def _add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--situation",
         nargs="+",
-        choices=SITUATIONS,
+        choices=SITUATION_IDS,
         default=["STORM_LEG", "PORT_CLOSED"],
         help="situations à traiter (défaut : STORM_LEG PORT_CLOSED)",
     )
@@ -174,6 +175,13 @@ def main(argv: list[str] | None = None) -> None:
         "M3 : reprise de planning "
         "(situations du graphe → mesures → options évaluées par M1 + M2-DAG)"
     )
+    inner = {x.port_id for x in c.calls[1:-1]}
+    for port in closed:
+        if port not in inner:
+            print(
+                f"{port} n'est pas une escale intermédiaire du plan : fermeture sans effet sur "
+                "l'itinéraire (le port reste exclu des substitutions)."
+            )
     _, pub_arr = published_times(c.legs, c.dm)
     calls = base_calls(c.calls, float(pub_arr[-1]))
     env = EvalEnv(
@@ -224,7 +232,13 @@ def main(argv: list[str] | None = None) -> None:
             print(table.to_string(index=False))
         todo = [s for s in found if s.rule_id in args.situation]
         if not todo:
-            print("Aucune situation à traiter : le plan publié reste faisable sous ces hypothèses.")
+            if "STORM_LEG" in args.situation:
+                print(
+                    "Aucune situation à traiter : "
+                    "le plan publié reste faisable sous ces hypothèses."
+                )
+            else:
+                print("Aucune des situations demandées n'est détectée.")
             return
 
         OUT_DIR.mkdir(exist_ok=True)
@@ -250,6 +264,12 @@ def main(argv: list[str] | None = None) -> None:
             chosen = choose(results)
 
             print(f"\n{sit.rule_id} à {port} : {sit.detail}")
+            others = [p for p in closed if p != port and p in inner]
+            if others:
+                print(
+                    "Les autres ports fermés restent fermés dans chaque option "
+                    f"(situations combinées non traitées) : {' '.join(others)}"
+                )
             df = _option_table(results, chosen)
             print(_printable(df).to_string(index=False))
             if chosen is None:

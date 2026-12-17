@@ -142,7 +142,11 @@ def test_a_zero_sail_time_is_infeasible(router, calm_gw, cm, settings, dm, pub_a
     keep = _option("STORM_LEG", "KEEP", calls, dm)
     bad = replace(keep, calls=(replace(keep.calls[0], dep_h=keep.calls[1].arr_h), *keep.calls[1:]))
     res = evaluate_option(bad, env, fake_itinerary_rules(_ports(bad)), COMPAT_2026, ())
-    assert res.status == INFEASIBLE and res.reason.startswith("horaire impossible")
+    assert res.status == INFEASIBLE
+    assert res.reason == (
+        "horaire impossible : durée de navigation nulle ou négative sur le leg "
+        f"{bad.calls[0].port_id} → {bad.calls[1].port_id}"
+    )
 
 
 def _boom(*_, **__):
