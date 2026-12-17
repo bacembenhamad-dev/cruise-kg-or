@@ -8,6 +8,8 @@ import pandas as pd
 import shapely.wkt
 from shapely.geometry import LineString
 
+from cruise.app.badges import STATUS_LABELS, kpi_status
+from cruise.data.seed_files import Param
 from cruise.models.legs import published_times
 from cruise.models.m2 import M2Context
 from cruise.models.m2_lp import Schedule, ScheduleCost, evaluate_schedule, solve_schedule
@@ -172,3 +174,15 @@ def cruise_hours(c: M2Context) -> tuple[float, float]:
     lo, hi = hour_window(c.snap)
     _, arr = published_times(c.legs, c.dm)
     return max(0.0, float(lo)), min(float(arr[-1]), float(hi))
+
+
+def spent_eur(cost: ScheduleCost) -> float:
+    """Money spent (fuel + ETS + berth): the objective plus the shore-hours value it nets out."""
+    return float(cost.total_eur + cost.shore_value_eur)
+
+
+def with_status(totals: pd.DataFrame, params: dict[str, Param]) -> pd.DataFrame:
+    """`compare_runs` totals with a "Statut" column: the weakest status behind each indicator."""
+    key = {label: k for k, label in TOTAL_LABELS.items()}
+    status = [STATUS_LABELS[kpi_status(key[label], params)] for label in totals["Indicateur"]]
+    return totals.assign(Statut=status)

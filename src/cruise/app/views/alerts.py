@@ -14,6 +14,7 @@ from cruise.app.texts import (
     SITUATION_LABELS,
     SNAPSHOT,
     UNKNOWN_SCENARIO,
+    ZONE_WIDE_NOTE,
     fr_num,
 )
 from cruise.data.fleet import load_ports
@@ -38,6 +39,7 @@ params = data.params()
 c = data.context(ch.scenario, ch.egcs)
 
 st.subheader("Météo par zone")
+st.caption(ZONE_WIDE_NOTE)
 weather_zones = {k: z for k, z in c.kg_zones.items() if k not in c.zones}
 cond = zone_conditions(c.snap, weather_zones, cruise_hours(c), c.params)
 st.dataframe(zone_alerts_table(cond), hide_index=True)
@@ -50,7 +52,7 @@ for r in cond.itertuples(index=False):
         st.error(line)
     elif r.alert_level == "orange":
         st.warning(line)
-if ch.scenario != "calm":
+if c.snap.kind == "replay":
     st.caption(REPLAY_NOTE)
 
 st.subheader("Zones traversées par l'itinéraire publié (Q3)")

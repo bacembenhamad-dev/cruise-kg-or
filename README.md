@@ -202,19 +202,19 @@ A French Streamlit dashboard over the same code the CLI runs (`src/cruise/app/`)
 
 | Page | What it shows |
 |---|---|
-| Fiche navire | Ship facts, the energy model, the parameter table, the Q1 draft warning for La Goulette (LGO) |
+| Fiche navire | Ship facts, the energy model, the Q1 draft warning for La Goulette (LGO) |
 | Carte & itinéraire | The published and M2 routes on an offline map, the Hs field at a chosen hour, the legs and calls tables |
 | Optimisation & Pareto | Published plan vs M2 plan, EUA and shore-value sliders, the saved ε fronts with a clickable point |
 | Scénarios comparés | Two saved runs side by side: indicators, parameters, legs, duals |
 | Alertes & conformité | Zone alerts of the scenario and the M3 options for the situations that arise |
-| Méthode & sources | The model chapters and equations, the limits, the sources, a provenance lookup (Q7) |
+| Méthode & sources | The model chapters and equations, the parameter table, the limits, the sources, a provenance lookup (Q7) |
 
-**Demo path.** Fiche navire (LGO warning) → Optimisation & Pareto (published vs optimised; move `Prix de l'EUA` to 0 and to 150) → sidebar: `Mistral 28–31/03/2025 (rejeu)`, `Hs maximale admise` 4.0 → Alertes & conformité (zone alerts; `Évaluer les options` for the storm situation) → Optimisation & Pareto (click a front point; `Point du front` follows the click) → Scénarios comparés (`Run A` calm, `Run B` Mistral) → Méthode & sources (Q7 for Port, LGO).
+**Demo path.** Fiche navire (LGO warning) → Optimisation & Pareto (published vs optimised; move `Prix de l'EUA` to 0 and to 150) → sidebar: `Mistral 28–31/03/2025 (rejeu)`, `Hs maximale admise` 4.0 → Alertes & conformité (zone alerts; `Évaluer les options` for the storm situation) → Optimisation & Pareto (click a front point, which gave ε = 54 h; then choose ε = 57 h in `Point du front`, which gave 647 085 €) → Scénarios comparés (`Run A` calm, `Run B` Mistral) → Méthode & sources (Q7 for Port, LGO).
 
 **Live vs saved.**
 - Live: the plan (the M1 ↔ M2 fixed point, cached per scenario, EGCS and H_max in `st.cache_resource`), the sliders, the zone alerts and the M3 evaluation.
 - Read from saved runs in the graph (`make pareto … --save`): the Pareto fronts and the comparison page.
-- The EUA and `Valeur d'une heure à terre` sliders re-solve only the M2 LP on the current routes: the routes stay fixed, they are not re-flown (the page says so). Fuel and hours ashore do not move with the EUA.
+- The EUA and `Valeur d'une heure à terre` sliders re-solve only the M2 LP on the current routes: the routes stay fixed, they are not re-flown (the page says so). Measured at w = 0 on calm: hours ashore stay at 49.0 and fuel moves by less than 0.1 t across EUA 0–150.
 - M3 runs only when `Évaluer les options` is clicked and is recomputed on demand, not saved (the CLI took 8.5 to 13.4 s). Pareto fronts are grouped by run id without its `:eps<NN.NN>` suffix, not by `params_hash`, because `params_hash` includes ε and so differs at every point of a front.
 
 **Offline.** The map draws land from the seed polygon (no topojson CDN, no tiles) and `.streamlit/config.toml` turns usage statistics off; on 2026-12-17 every request of the walkthrough went to `localhost:8501`. Ports are published on 127.0.0.1 only.

@@ -9,12 +9,12 @@ import dataclasses
 import pandas as pd
 import streamlit as st
 from neo4j import Driver
-from neo4j.exceptions import ServiceUnavailable
+from neo4j.exceptions import DriverError
 from shapely.geometry import LineString
 from shapely.geometry.base import BaseGeometry
 
 import cruise.kg.driver as kg_driver
-from cruise.app.texts import KG_EMPTY, KG_HINT
+from cruise.app.texts import KG_DOWN, KG_EMPTY, KG_HINT
 from cruise.config import load_config
 from cruise.data.fleet import Ship, load_ship
 from cruise.data.seed_files import Param, load_parameters, load_sources
@@ -41,10 +41,11 @@ def kg_problem() -> str | None:
     except RuntimeError as exc:
         return f"{exc}{KG_HINT}"
     try:
+        drv.verify_connectivity()
         seeded = queries.is_seeded(drv, load_config()["ship"]["imo"])
-    except ServiceUnavailable as exc:
+    except DriverError as exc:
         driver.clear()
-        return f"Neo4j injoignable ({type(exc).__name__}){KG_HINT}"
+        return KG_DOWN.format(type(exc).__name__)
     return None if seeded else KG_EMPTY
 
 

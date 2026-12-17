@@ -31,7 +31,8 @@ EGCS_LABELS: dict[str, str] = {"hybrid": "Hybride", "open_loop": "Boucle ouverte
 
 SIDEBAR_NOTE = "Résultats de modèle sous hypothèses : voir « Méthode & sources »."
 
-KG_HINT = " — lancez `make up` puis `make seed`."
+KG_DOWN = "Neo4j injoignable ({}) : lancez `make up` puis `make seed`."
+KG_HINT = " Si le graphe est vide, lancez ensuite `make seed`."
 KG_EMPTY = "Graphe de connaissances vide : lancez `make seed`."
 NO_ROUTE = "Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : {}"
 INFEASIBLE = "M2 : aucun horaire ne respecte les fenêtres : {}"
@@ -291,3 +292,14 @@ Q3_LABELS: dict[str, str] = {
     "window_start_h": "Début (h)",
     "window_end_h": "Fin (h)",
 }
+
+FRONT_CAPTION = "Front enregistré : scénario {}, H_max = {} m, EGCS {}."
+FRONT_MISMATCH_PREFIX = "Ce front ne suit pas la barre latérale"
+FRONT_MISMATCH = (
+    f"{FRONT_MISMATCH_PREFIX} : il a été enregistré à H_max = {{}} m, EGCS {{}} "
+    "(barre latérale : H_max = {} m, EGCS {})."
+)
+ZONE_WIDE_NOTE = (
+    "Alertes par zone : maxima sur toute la fenêtre de la croisière, que l'itinéraire "
+    "traverse la zone ou non. La vue le long de l'itinéraire est le tableau Q3 ci-dessous."
+)

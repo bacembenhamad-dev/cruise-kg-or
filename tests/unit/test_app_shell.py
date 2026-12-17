@@ -48,3 +48,10 @@ def test_app_starts_on_the_ship_page_even_without_neo4j(monkeypatch):
     assert at.sidebar.selectbox(key="scenario").value == "calm"
     assert at.sidebar.number_input(key="h_max_m").value == 5.0
     assert at.sidebar.selectbox(key="egcs").value == "hybrid"
+
+
+def test_delta_text_drops_zero_deltas_at_the_displayed_precision():
+    from cruise.app.ui import delta_text
+
+    assert delta_text(0.04, 1) is None and delta_text(-0.4, 0) is None
+    assert delta_text(-5612.4, 0) == "-5\u202f612" and delta_text(0.06, 1) == "0,1"

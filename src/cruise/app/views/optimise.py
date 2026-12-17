@@ -6,8 +6,24 @@ import streamlit as st
 
 from cruise.app import data, ui
 from cruise.app.badges import kpi_status
-from cruise.app.model import clicked_run_id, pareto_fronts, resolve_lp, run_legs_table
-from cruise.app.texts import FIXED_ROUTES, HIGHS_DUALS, NO_FRONT, WEIGHTED_SUM, fr_num
+from cruise.app.model import (
+    clicked_run_id,
+    pareto_fronts,
+    resolve_lp,
+    run_legs_table,
+    spent_eur,
+)
+from cruise.app.texts import (
+    EGCS_LABELS,
+    FIXED_ROUTES,
+    FRONT_CAPTION,
+    FRONT_MISMATCH,
+    HIGHS_DUALS,
+    NO_FRONT,
+    SCENARIO_LABELS,
+    WEIGHTED_SUM,
+    fr_num,
+)
 from cruise.models.m2 import (
     HOUR_LEGEND,
     hour_value_table,
@@ -16,6 +32,8 @@ from cruise.models.m2 import (
     m2_warnings,
 )
 from cruise.models.runs import TOTAL_LABELS
+
+DELTA_COLOR = {"ashore_h": "normal", "shore_value_eur": "off"}  # default: lower is better
 
 st.title("Optimisation & Pareto")
 ui.stop_on_kg_problem()
@@ -35,7 +53,8 @@ if plan:
                 TOTAL_LABELS[key],
                 fr_num(float(getattr(opt, key)), d),
                 kpi_status(key, params),
-                fr_num(float(getattr(opt, key)) - float(getattr(pub, key)), d),
+                ui.delta_text(float(getattr(opt, key)) - float(getattr(pub, key)), d),
+                DELTA_COLOR.get(key, "inverse"),
             )
     st.dataframe(m2_totals_table(plan), hide_index=True)
     with st.expander("Trajets : publié vs M2"):
@@ -68,19 +87,23 @@ if plan:
     )
     sched, cost = resolve_lp(plan, eua_eur=eua, shore_value_eur_per_h=w)
     shown = [
-        ("Coût total au curseur (€)", "total_eur", 0),
-        ("Coût ETS au curseur (€)", "ets_eur", 0),
-        ("Carburant au curseur (t)", "fuel_t", 1),
-        ("Heures à terre au curseur", "ashore_h", 1),
+        ("Coût total au curseur (€)", "total_eur", 0, spent_eur),
+        ("Coût ETS au curseur (€)", "ets_eur", 0, None),
+        ("Carburant au curseur (t)", "fuel_t", 1, None),
+        ("Heures à terre au curseur", "ashore_h", 1, None),
     ]
-    for col, (label, key, d) in zip(st.columns(len(shown)), shown, strict=True):
-        v = float(getattr(cost, key))
+    if w > 0:
+        shown.append(("Valeur des heures à terre au curseur (€)", "shore_value_eur", 0, None))
+    for col, (label, key, d, fn) in zip(st.columns(len(shown)), shown, strict=True):
+        get = fn or (lambda x, k=key: float(getattr(x, k)))
+        v, ref = get(cost), get(opt)
         with col:
             ui.kpi(
                 label,
                 fr_num(v, d),
-                kpi_status(key, params),
-                fr_num(v - float(getattr(opt, key)), d),
+                kpi_status(key if key != "shore_value_eur" else "total_eur", params),
+                ui.delta_text(v - ref, d),
+                DELTA_COLOR.get(key, "inverse"),
             )
     st.dataframe(
         pd.DataFrame(
@@ -103,6 +126,24 @@ if not fronts:
 else:
     name = st.selectbox("Front", list(fronts), key="pareto_front") if len(fronts) > 1 else None
     front = fronts[name or next(iter(fronts))]
+    saved = data.run(front["run_id"].iloc[0]).params
+    saved_h, saved_egcs = float(saved["h_max_m"]), str(saved["egcs"])
+    st.caption(
+        FRONT_CAPTION.format(
+            SCENARIO_LABELS[ch.scenario],
+            fr_num(saved_h, 1),
+            EGCS_LABELS.get(saved_egcs, saved_egcs),
+        )
+    )
+    if abs(saved_h - ch.h_max_m) > 1e-9 or saved_egcs != ch.egcs:
+        st.warning(
+            FRONT_MISMATCH.format(
+                fr_num(saved_h, 1),
+                EGCS_LABELS.get(saved_egcs, saved_egcs),
+                fr_num(ch.h_max_m, 1),
+                EGCS_LABELS[ch.egcs],
+            )
+        )
     fig = go.Figure(
         go.Scatter(
             x=front["ashore_h"],
@@ -149,5 +190,9 @@ else:
                 kpi_status(key, params),
             )
     with cols[3]:
-        ui.kpi("Pente duale (€/h)", fr_num(rec.duals.get("ashore", nan), 1), "calculated")
+        ui.kpi(
+            "Pente duale (€/h)",
+            fr_num(rec.duals.get("ashore", nan), 1),
+            kpi_status("total_eur", params),
+        )
     st.dataframe(run_legs_table(rec), hide_index=True)

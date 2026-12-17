@@ -6,7 +6,14 @@ import streamlit as st
 
 from cruise.app import data
 from cruise.app.badges import STATUS_COLORS, STATUS_LABELS
-from cruise.app.texts import EGCS_LABELS, INFEASIBLE, NO_ROUTE, SCENARIO_LABELS, SIDEBAR_NOTE
+from cruise.app.texts import (
+    EGCS_LABELS,
+    INFEASIBLE,
+    NO_ROUTE,
+    SCENARIO_LABELS,
+    SIDEBAR_NOTE,
+    fr_num,
+)
 from cruise.config import load_config
 from cruise.data.seed_files import load_parameters
 from cruise.models.dijkstra import NoRoute
@@ -66,9 +73,20 @@ def choice() -> Choice:
     )
 
 
-def kpi(label: str, value: str, status: str, delta: str | None = None) -> None:
-    """A metric followed by its status badge (vérifié / calculé / hypothèse)."""
-    st.metric(label, value, delta)
+def delta_text(x: float, decimals: int) -> str | None:
+    """French signed delta, or None when it rounds to zero at the displayed precision."""
+    return None if round(x, decimals) == 0 else fr_num(x, decimals)
+
+
+def kpi(
+    label: str,
+    value: str,
+    status: str,
+    delta: str | None = None,
+    delta_color: str = "normal",
+) -> None:
+    """A metric with its status badge; `delta_color` "inverse" when lower is better."""
+    st.metric(label, value, delta, delta_color=delta_color)
     st.badge(STATUS_LABELS[status], color=STATUS_COLORS[status])
 
 

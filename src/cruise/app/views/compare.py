@@ -2,7 +2,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from cruise.app import data, ui
-from cruise.app.model import drop_lp_gap, leg_lines, run_list_fr, speed_table
+from cruise.app.model import drop_lp_gap, leg_lines, run_list_fr, speed_table, with_status
 from cruise.app.texts import DIFFERENT_LEGS, NO_RUNS, SAME_RUN
 from cruise.data.fleet import load_ports
 from cruise.models.runs import compare_runs
@@ -36,7 +36,7 @@ except ValueError:
     st.stop()
 
 tabs = st.tabs(["Indicateurs", "Paramètres", "Legs", "Duals"])
-tabs[0].dataframe(drop_lp_gap(cmp["totals"]), hide_index=True)
+tabs[0].dataframe(with_status(drop_lp_gap(cmp["totals"]), data.params()), hide_index=True)
 tabs[1].dataframe(cmp["params"], hide_index=True)
 tabs[2].dataframe(cmp["legs"], hide_index=True)
 tabs[3].dataframe(cmp["duals"], hide_index=True)

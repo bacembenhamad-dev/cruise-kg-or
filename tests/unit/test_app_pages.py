@@ -8,7 +8,7 @@ from cruise.app.texts import (
     DIFFERENT_LEGS,
     ENERGY_PARAMS,
     EQUATIONS,
-    KG_HINT,
+    KG_DOWN,
     M3_PROMPT,
     NO_RUNS,
     SHIP_FACTS,
@@ -41,7 +41,7 @@ def test_ship_page_with_the_graph(monkeypatch):
 
 
 def test_ship_page_without_the_graph(monkeypatch):
-    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: "Neo4j injoignable" + KG_HINT)
+    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: KG_DOWN.format("ServiceUnavailable"))
     at = run_page("ship")
     assert not at.exception and "make up" in at.error[0].value
     assert len(at.metric) == len(SHIP_FACTS) + len(ENERGY_PARAMS)
@@ -66,7 +66,7 @@ def test_method_page(monkeypatch):
 
 
 def test_method_page_without_the_graph(monkeypatch):
-    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: "Neo4j injoignable" + KG_HINT)
+    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: KG_DOWN.format("ServiceUnavailable"))
     at = run_page("method")
     assert not at.exception and len(at.latex) == len(EQUATIONS)
     assert any("make up" in e.value for e in at.error)
@@ -340,3 +340,148 @@ def test_alerts_page_with_nothing_solved(monkeypatch, calm_ctx, calm_plan, legs,
     at = _click(run_page("alerts"), closed=())
     assert not at.exception
     assert any(i.value.startswith("Aucune situation à traiter") for i in at.info)
+
+
+# --- final-review fixes -------------------------------------------------------------------
+
+
+def _label(at, label):
+    return next(m for m in at.metric if m.label == label)
+
+
+def test_optimise_cost_at_the_slider_is_money_not_the_objective(
+    monkeypatch, calm_ctx, calm_plan, legs, land
+):
+    from cruise.app.data import params
+    from cruise.app.model import resolve_lp
+    from cruise.app.texts import fr_num
+
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    at.slider(key="w").set_value(5000.0).run()
+    assert not at.exception
+    _, cost = resolve_lp(
+        calm_plan, eua_eur=float(params()["eua_eur"].value), shore_value_eur_per_h=5000.0
+    )
+    money = float(cost.leg_eur.sum() + cost.stay_eur.sum())
+    assert cost.total_eur != pytest.approx(money)
+    assert _label(at, "Coût total au curseur (€)").value == fr_num(money)
+    assert _label(at, "Valeur des heures à terre au curseur (€)").value == fr_num(
+        cost.shore_value_eur
+    )
+
+
+def test_optimise_hides_the_shore_value_at_w_zero(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    assert not any(m.label.startswith("Valeur des heures") for m in at.metric)
+
+
+def _front_page(monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land, runs=_front_runs("m2_calm"))
+    monkeypatch.setattr("cruise.app.data.run", lambda rid: calm_rec)
+    return run_page("optimise")
+
+
+def test_front_states_its_saved_parameters_and_warns_on_a_different_sidebar(
+    monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land
+):
+    from cruise.app.texts import FRONT_MISMATCH_PREFIX
+
+    at = _front_page(monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land)
+    assert any("H_max = 5,0 m" in c.value and "Hybride" in c.value for c in at.caption)
+    assert not any(w.value.startswith(FRONT_MISMATCH_PREFIX) for w in at.warning)
+    at.session_state["h_max_m"] = 4.0
+    at.run()
+    assert not at.exception
+    assert any(w.value.startswith(FRONT_MISMATCH_PREFIX) for w in at.warning)
+    at.session_state["h_max_m"] = 5.0
+    at.session_state["egcs"] = "open_loop"
+    at.run()
+    assert any(w.value.startswith(FRONT_MISMATCH_PREFIX) for w in at.warning)
+
+
+def test_dual_slope_badge_is_the_weakest_status_of_the_total_cost(
+    monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land
+):
+    from cruise.app.badges import STATUS_LABELS, kpi_status
+    from cruise.app.data import params
+
+    at = _front_page(monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land)
+    expected = STATUS_LABELS[kpi_status("total_eur", params())]
+    assert expected == "hypothèse"
+    badges = [m.value for m in at.markdown if "-badge[" in m.value]
+    assert badges[-1].endswith(f"[{expected}]")
+
+
+def _color(metric):
+    from streamlit.proto.Metric_pb2 import Metric
+
+    return Metric.MetricColor.Name(metric.color)
+
+
+def test_cost_deltas_are_green_when_money_goes_down(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    saving = _label(at, "Coût total (€)")
+    assert saving.delta.startswith("-") and _color(saving) == "GREEN"
+    at.slider(key="eua").set_value(150.0).run()
+    ets = _label(at, "Coût ETS au curseur (€)")
+    assert not ets.delta.startswith("-") and _color(ets) == "RED"
+
+
+def test_zero_deltas_are_dropped(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    assert _label(at, "Coût total au curseur (€)").delta in ("", None)
+
+
+@pytest.mark.parametrize("page", ["map", "optimise", "compare", "alerts"])
+def test_every_live_page_shows_the_french_message_when_neo4j_is_down(monkeypatch, page):
+    msg = "Neo4j injoignable (ServiceUnavailable) — lancez `make up` puis `make seed`."
+    monkeypatch.setattr("cruise.app.data.kg_problem", lambda: msg)
+    at = run_page(page)
+    assert not at.exception and [e.value for e in at.error] == [msg]
+
+
+def test_alerts_caption_says_the_zone_alerts_are_zone_wide(
+    monkeypatch, calm_ctx, calm_plan, legs, land
+):
+    from cruise.app.texts import ZONE_WIDE_NOTE
+
+    _alerts(monkeypatch, calm_ctx, calm_plan, legs, land, _never)
+    at = run_page("alerts")
+    assert any(c.value == ZONE_WIDE_NOTE for c in at.caption)
+    assert "Q3" in ZONE_WIDE_NOTE
+
+
+def test_compare_totals_carry_a_status_column(monkeypatch, calm_rec, land):
+    from cruise.app.badges import STATUS_LABELS
+
+    _compare(monkeypatch, land, calm_rec)
+    at = run_page("compare")
+    totals = next(d.value for d in at.dataframe if "Indicateur" in d.value.columns)
+    assert "Statut" in totals.columns
+    assert set(totals["Statut"]) <= set(STATUS_LABELS.values())
+    row = totals[totals["Indicateur"].str.startswith("Coût total")]
+    assert list(row["Statut"]) == ["hypothèse"]
+
+
+def _replay_note_shown(page, monkeypatch, ctx, calm_plan, legs, land, scenario):
+    from cruise.app.texts import REPLAY_NOTE
+
+    _live(monkeypatch, ctx, calm_plan, legs, land)
+    if page == "alerts":
+        _alerts(monkeypatch, ctx, calm_plan, legs, land, _never)
+    at = run_page(page)
+    at.session_state["scenario"] = scenario
+    at.run()
+    assert not at.exception
+    return any(c.value == REPLAY_NOTE for c in at.caption)
+
+
+@pytest.mark.parametrize("page", ["map", "alerts"])
+def test_replay_note_follows_the_snapshot_kind(monkeypatch, calm_ctx, calm_plan, legs, land, page):
+    replay = dataclasses.replace(calm_ctx, snap=dataclasses.replace(calm_ctx.snap, kind="replay"))
+    assert _replay_note_shown(page, monkeypatch, replay, calm_plan, legs, land, "calm")
+    assert not _replay_note_shown(page, monkeypatch, calm_ctx, calm_plan, legs, land, "jul_2025")

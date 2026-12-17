@@ -12,10 +12,10 @@ ch = ui.choice()
 st.caption(
     f"{SCENARIO_LABELS[ch.scenario]} · H_max = {fr_num(ch.h_max_m, 1)} m · {EGCS_LABELS[ch.egcs]}"
 )
-if ch.scenario != "calm":
+c = data.context(ch.scenario, ch.egcs)
+if c.snap.kind == "replay":
     st.caption(REPLAY_NOTE)
 
-c = data.context(ch.scenario, ch.egcs)
 plan = ui.plan_or_error(ch)
 lo, hi = hour_window(c.snap)
 hour = st.slider("Heure depuis T0 (h)", lo, hi, min(max(9, lo), hi), key="hour")
