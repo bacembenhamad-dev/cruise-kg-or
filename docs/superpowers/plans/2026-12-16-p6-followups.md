@@ -4,11 +4,11 @@ These are findings from the P6 task reviews and the final whole-branch review th
 
 ## Before the phase named
 
-- **P9 (fronts read from the graph): a front has no identity.**
+- **P9 (fronts read from the graph): a front has no identity. Partly done in P9 (display only); the id collision below stays open.** The dashboard groups saved points into a front by run id minus `:eps<NN.NN>`, not by `params_hash` (which includes ε), and labels the front by the part after `:pareto:`.
   - Run ids keep ε to 2 decimals (`runs.py` `run_id`). Two points less than about 0.005 h apart therefore share an id, and the later one replaces the earlier (`DETACH DELETE` in `kg/runs.py`).
   - Re-saving a front with another `--points` or `window_tol_h` leaves the old points beside the new ones. `compare --list` has no `params_hash` column to tell them apart.
   - Fix: replace a front as a unit, refuse duplicate ids, or list a short hash.
-- **P9: `compare --list` headers are English.** `RUN_LIST_COLUMNS` are the KG property names. The dashboard relabels them in French.
+- **P9: `compare --list` headers are English.** `RUN_LIST_COLUMNS` are the KG property names. The dashboard relabels them in French. — **done in P9** (the dashboard relabels the run list in French, with an 8-character "Empreinte"; the CLI list keeps the English property names and now also carries `params_hash`)
 - **P10 (E5 ablation, E6 sensitivity): `params_hash` misses inputs.**
   - It hashes `parameters.csv`, the run parameters and the weather `fields_sha256`.
   - It does not hash `routing.max_passes`, `routing.weather_max_nm`, or the graph-derived inputs: Q2 ETS factors, Q8 zone rules, Q9 berth rules, itinerary.

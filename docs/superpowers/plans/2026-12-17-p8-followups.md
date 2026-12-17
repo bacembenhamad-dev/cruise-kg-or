@@ -4,7 +4,7 @@ These come from the P8 task reviews and the P8 runs. None blocks the merge. Each
 
 ## Open work
 
-- **Saving recovery runs for P9.** `make recover` writes CSVs only; `RUN_KINDS` and `run_record` stay LP-only (Route kind `recovery` is not written). Left because P9 decides what the dashboard reads.
+- **Saving recovery runs for P9.** `make recover` writes CSVs only; `RUN_KINDS` and `run_record` stay LP-only (Route kind `recovery` is not written). Left because P9 decides what the dashboard reads. — **decided in P9: not saved** (the dashboard recomputes M3 on demand; `RUN_KINDS` stays LP-only)
 - **E5 switch on `substitute_candidates` (P10).** The substitute filter (Q1 `ok_conservative`, not in the itinerary, not closed, nearest `recovery.substitutes`) is one function so the E5 ablation can turn it off. Left because E5 belongs to P10.
 - **ε-constraint choice.** Only the lexicographic rule is built (alerts, calls lost, calls changed, euros); the option table is printed so trade-offs stay visible (E3: the chosen option has the most exposure of the feasible set, 50.53 h against 15.14 h for the least). Left because the spec allows either rule and the lexicographic one is the default.
 - **Combined situations.** One situation is solved at a time. Only a draft conflict stays an alert; every other closed port stays hard (an option visiting it is `infaisable`, so `--closed BCN NAP` finds no feasible option for either), and the CLI prints a note naming those ports; a storm on another leg is re-checked by M1 in each evaluation. Left because the option set would multiply.

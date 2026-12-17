@@ -7,7 +7,7 @@ These come from the P7 task reviews. None blocks the merge. Each item is one lin
 - **Exact time-expanded M1 routing, or an infeasibility check for NoRoute (p4 I1).** `ranks.py` now exists, but the (node, hour) graph of the sea network is still to build. Left because P7 re-times a fixed path (D3) instead of re-routing, and a sea-network graph is far larger than the 92-node schedule graph.
 - **Bellman-Ford list speed-up: closed.** Measured Bellman-Ford takes 1 to 5 ms on the 92 to 172-node graphs (data-quality P7 entry), so no speed-up is needed at this size; reopen only if a much finer grid or the sea graph is solved.
 - **Re-routing per departure slot (D3).** The path stays the fixed-point path, re-timed per slot; no re-routing. Left because 46 Dijkstra re-routings per run would miss the < 2 s target (a `make route` of 6 legs took 6.3 s on 2026-12-17). Revisit with a cheaper router.
-- **Saving DAG runs for P9.** `make dag` writes CSVs only. Left because P9 decides what the dashboard shows and the saved-run schema (`Route {run: true}`) is P6's.
+- **Saving DAG runs for P9.** `make dag` writes CSVs only. Left because P9 decides what the dashboard shows and the saved-run schema (`Route {run: true}`) is P6's. — **decided in P9: not saved** (the dashboard recomputes M3 on demand, button `Évaluer les options`; DAG runs stay CSV-only)
 - **Passenger count and tax column assignment.** `pax_on_board` = 4 488 is an assumption and the 6 / 4 EUR assignment is inferred from `BOE_2026_6642`. Left because no better source is available; replace if a tariff table or a real load factor turns up.
 
 ## Minors (deferred)

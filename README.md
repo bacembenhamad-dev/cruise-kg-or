@@ -192,6 +192,49 @@ Choice line: `Choix lexicographique (sécurité > conformité > escales > coût)
 
 **Deviations from the spec.** No `GROUNDED_IN` edges (see above); no ε-constraint choice (only the lexicographic rule); one situation at a time, no combined situations; the spec's "retarder (élargir la fenêtre)" is built as a shift of the published hours (D2), not as a widening of the window; the Palma daily cap (spec §2 table: "filtre de M3") is a compliance alert, not a filter, because it cannot be verified against other ships' calls (D6); no write-back of recovery runs to the graph (`Route` kind `recovery` is for P9, the CSVs are the only output); no Q5 (option hours come from the itinerary edits, not from Q5); the E5 ablation is P10 (the substitute filter is one function, `substitute_candidates`). Follow-ups: `docs/superpowers/plans/2026-12-17-p8-followups.md`.
 
+## Dashboard (P9)
+```bash
+make up && make seed && make app    # http://localhost:8501
+make down                           # stops Neo4j and the app
+```
+
+A French Streamlit dashboard over the same code the CLI runs (`src/cruise/app/`). The sidebar holds the choice shared by every page: `Scénario météo` (default `calm`), `Hs maximale admise (m)` (default `h_safe_m` = 5.0) and `Mode du laveur de fumées (EGCS)` (default hybrid).
+
+| Page | What it shows |
+|---|---|
+| Fiche navire | Ship facts, the energy model, the parameter table, the Q1 draft warning for La Goulette (LGO) |
+| Carte & itinéraire | The published and M2 routes on an offline map, the Hs field at a chosen hour, the legs and calls tables |
+| Optimisation & Pareto | Published plan vs M2 plan, EUA and shore-value sliders, the saved ε fronts with a clickable point |
+| Scénarios comparés | Two saved runs side by side: indicators, parameters, legs, duals |
+| Alertes & conformité | Zone alerts of the scenario and the M3 options for the situations that arise |
+| Méthode & sources | The model chapters and equations, the limits, the sources, a provenance lookup (Q7) |
+
+**Demo path.** Fiche navire (LGO warning) → Optimisation & Pareto (published vs optimised; move `Prix de l'EUA` to 0 and to 150) → sidebar: `Mistral 28–31/03/2025 (rejeu)`, `Hs maximale admise` 4.0 → Alertes & conformité (zone alerts; `Évaluer les options` for the storm situation) → Optimisation & Pareto (click a front point; `Point du front` follows the click) → Scénarios comparés (`Run A` calm, `Run B` Mistral) → Méthode & sources (Q7 for Port, LGO).
+
+**Live vs saved.**
+- Live: the plan (the M1 ↔ M2 fixed point, cached per scenario, EGCS and H_max in `st.cache_resource`), the sliders, the zone alerts and the M3 evaluation.
+- Read from saved runs in the graph (`make pareto … --save`): the Pareto fronts and the comparison page.
+- The EUA and `Valeur d'une heure à terre` sliders re-solve only the M2 LP on the current routes: the routes stay fixed, they are not re-flown (the page says so). Fuel and hours ashore do not move with the EUA.
+- M3 runs only when `Évaluer les options` is clicked and is recomputed on demand, not saved (the CLI took 8.5 to 13.4 s). Pareto fronts are grouped by run id without its `:eps<NN.NN>` suffix, not by `params_hash`, because `params_hash` includes ε and so differs at every point of a front.
+
+**Offline.** The map draws land from the seed polygon (no topojson CDN, no tiles) and `.streamlit/config.toml` turns usage statistics off; on 2026-12-17 every request of the walkthrough went to `localhost:8501`. Ports are published on 127.0.0.1 only.
+
+**Badge rule.** Each KPI carries `vérifié`, `calculé` or `hypothèse`: the weakest of "calculé" and the statuses of the parameters it depends on (verified < calculated < assumed). Ship facts from the seed are `vérifié`; no model result is above `calculé` (`docs/data-quality.md`, P9 entry).
+
+**Times** (2026-12-17, commit da635a1). In-page `performance.now()` from the action to Streamlit's script state returning to `notRunning`, one run each, warm container, not benchmarks:
+
+| Action | Seconds |
+|---|---|
+| Optimisation & Pareto, first calm plan (cache empty) | 4.82 |
+| Carte & itinéraire, calm plan cached | 0.94 |
+| EUA slider 90 → 0, then 0 → 150 | 0.32, 0.32 |
+| Scénarios comparés (two saved runs) | 0.65 |
+| Alertes, first Mistral plan (H_max 5.0) | 7.87 |
+| M3 `Évaluer les options`, Mistral H_max 4.0, first run | 8.15 |
+| Same M3 request, second browser session (cache hit) | 2.53 |
+
+**Limits.** The model's limits, the assumptions and the replayed (not observed) weather are listed on the Méthode & sources page; that page is the reference. Not checked: browsers other than Chromium, the values inside the canvas-drawn tables (covered by unit tests), `--window-tol` variants. The walkthrough and its findings: `docs/superpowers/plans/2026-12-17-p9-followups.md`.
+
 ## Data and attribution
 Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*.
 

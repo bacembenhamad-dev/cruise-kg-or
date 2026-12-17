@@ -338,3 +338,30 @@ The chosen option of each run is the first `faisable` option in the order alerts
 - **The `Arcs élagués` column** counts the pruned (τ, τ′) arcs of the option's DAG over all legs: 0 for most options, 5 / 0 / 2 for the three delays and 23 for both stay reductions in the E3 run. It is the effect of the 4.0 m limit on the re-flown arcs; why a longer stay reduction prunes the same number as a shorter one was not investigated.
 
 Files written by the runs: `outputs/recover_calm_PORT_CLOSED_BCN_{options,schedule}.csv`, `outputs/recover_mistral_2025_03_hmax4_STORM_LEG_BCN_{options,schedule}.csv`, `outputs/recover_calm_DRAFT_CONFLICT_LGO_{options,schedule}.csv` (git-ignored). The two runs without a situation write nothing.
+
+## 2026-12-17 — Dashboard walkthrough (P9)
+
+Measured on 2026-12-17 against commit da635a1 (branch `p9-dashboard`), with `make app` and the 28 saved runs in the graph, from the seven-step demo of the spec (§12) in a Chromium browser pane at 1400 × 900. Values are copied from the walkthrough record (`.superpowers/sdd/2026-12-17-p9-dashboard/walkthrough.md`); nothing here was re-run for this entry.
+
+- **Badge rule.** A KPI's status is the weakest of "calculé" and the statuses of the parameters it depends on (order vérifié < calculé < assumé, `badges.KPI_PARAMS`). Every KPI is therefore at least "calculé" [C]: it is a model output computed from parameters, never read from a source, so none can be "vérifié" even when all its inputs are (`nm` depends on no parameter and is "calculé"). Only the ship facts of `seed/ship.yaml` carry "vérifié". The energy model showed `k_prop` "calculé" and `n_exp`, `p_hotel`, SFOC "hypothèse".
+- **Slider approximation.** The EUA and shore-value sliders re-solve only the M2 LP on the current plan's routes and departure times (taus); routes are not re-flown and M1 is not re-run. Measured on `calm`: EUA 0 gives ETS 0 € and total 468 852 €; EUA 150 gives ETS 231 095 € and total 699 974 €; fuel and hours ashore are unchanged (the page captions that the routes stay fixed). The 90 €/tCO₂ base plan shows ETS 138 669 €.
+- **Front grouping.** The dashboard groups saved Pareto points into a front by run id with its trailing `:eps<NN.NN>` removed (e.g. `MSC-MERAVIGLIA-2026-07-20:pareto:m2_calm:eps49.00` → `m2_calm`), not by `params_hash`: `params_hash` includes ε, so every point of a front has its own hash (seen in the 28-run list). A re-save overwrites equal-ε points; stale points of an earlier ε grid can survive a seed change. The id-collision item of the P6 follow-ups stays open. Clicking a front point showed ε = 54 h, 628 667 €, dual slope 5 430,2 €/h; the "Point du front" selectbox then selected ε = 57 h, 647 085 €, 7 434,8 €/h (the selectbox wins after a click).
+- **M3 in the page.** Mistral at H_max 5.0: "Aucune situation à traiter : le plan publié reste faisable sous ces hypothèses." At H_max 4.0: STORM_LEG at BCN, chosen "Réduire l'escale de BCN de 4 h", 640 913,66 €, 634,8 t fuel, 1 976,9 t CO₂, 45,0 h ashore, Hs max 3,96 m (shown "4,0"), 50,5 h above H_comf. It matches the P8 CLI file `recover_mistral_2025_03_hmax4_STORM_LEG_BCN_options.csv` (SHORTEN_STAY 4 h, 640913.6632).
+- **Network check.** `read_network_requests` listed 268 requests over the session, every one to `localhost:8501`: no CDN, no telemetry, no map tiles. The browser console printed no message at all (errors or otherwise); no uncaught-exception box on any page. The map's colourbar sits at x = 390 px, inside the plot box that starts at 380 px, so it is not clipped. The Méthode & sources page rendered 13 KaTeX formulas with no `.katex-error`, the chapter table as a table, and Q7 for Port LGO as a three-row source table.
+- **Times.** In-page `performance.now()` from the action to Streamlit's script state returning to `notRunning` (`.stApp[data-test-script-state]`), one run each, warm container, not benchmarks.
+
+  | Action | Seconds |
+  |---|---|
+  | Optimisation & Pareto, first calm plan (M1 ↔ M2 fixed point, cache empty) | 4.82 |
+  | Carte & itinéraire, calm plan cached | 0.94 |
+  | EUA slider 90 → 0 (routes fixed) | 0.32 |
+  | EUA slider 0 → 150 | 0.32 |
+  | Scénarios comparés (two saved runs) | 0.65 |
+  | Alertes, sidebar → Mistral, first Mistral plan (H_max 5.0) | 7.87 |
+  | Alertes, H_max 5.0 → 4.0 (plan fails in M1, zone alerts still shown) | 2.15 |
+  | M3 "Évaluer les options", Mistral H_max 4.0, first run | 8.15 |
+  | Same M3 request from a second browser session (`st.cache_resource` hit) | 2.53 |
+  | Méthode & sources | 2.03 |
+
+  The first page load (Fiche navire, cold browser session) was not timed; the page rendered in under 5 s.
+- **Not checked.** Browsers other than Chromium; the values inside the canvas-drawn dataframes (the tables are covered by unit tests, not read from the DOM); `--window-tol` variants (the dashboard uses the default 1 h); the Scénarios comparés values beyond "no error". Cosmetic findings are in `docs/superpowers/plans/2026-12-17-p9-followups.md`.

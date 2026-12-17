@@ -46,7 +46,7 @@ Task 7: minor (deferred): "inconnu" only when both Hs and wind are NaN — Hs-on
 Task 7: minor (deferred): NaN check r.x != r.x repeated (use pd.isna helper); zone-count not asserted in per-zone point test; load_scenarios ignores seed_dir.
 Task 8: minor (deferred): make_valid/set_precision may leave non-polygonal parts in it_mpa_osm.geojson; Overpass "remark" (partial answer) not checked.
 Task 8: minor (deferred): in-function urllib.parse import; chr(10) instead of "\n"; lambda with noqa E731; reference-site test pins only 2 of the 6 present sites; reachable_without runs a Dijkstra per port; shapely.prepare mutates zone geometry.
-Task 9: minor (deferred): legend overlaps the colourbar on the right (cosmetic, fix in P9 dashboard).
+Task 9: minor (deferred): legend overlaps the colourbar on the right (cosmetic, fix in P9 dashboard). — **done in P9** (colourbar moved to the left of the dashboard maps, `hs_map` / `routes_map`; the CLI maps keep their layout)
 Task 9: minor (deferred): CLI bare IndexError/ValueError/KeyError on missing args or unknown scenario (use argparse); _rings and main untested.
 Final: minor (deferred): wind returned cells not stored (only max offset 0.18°); no guard on returned-cell distance.
 Final: minor (deferred): SeedError text "no sea node within 15 nm" misleading when segments are blocked; CACHE_VERSION bumped by hand.
