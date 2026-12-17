@@ -35,3 +35,8 @@ BERTH_2026 = pd.DataFrame(
     ],
     columns=["seq", "port_id", "ets_factor", "open_loop_banned"],
 )
+
+STAY_TAX_2026 = pd.DataFrame(
+    [(1, "BCN", 12.0, 6.0, 4.0)],
+    columns=["seq", "port_id", "threshold_h", "eur_per_pax_le", "eur_per_pax_gt"],
+)

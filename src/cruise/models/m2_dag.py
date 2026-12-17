@@ -12,8 +12,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
+import pandas as pd
 
-from cruise.models.economics import CallEconomics, LegEconomics
+from cruise.models.arc_cost import CostModel
+from cruise.models.economics import CallEconomics, LegEconomics, leg_economics
 from cruise.models.m2_lp import (
     ScheduleCost,
     ScheduleInfeasible,
@@ -21,6 +23,9 @@ from cruise.models.m2_lp import (
     evaluate_schedule,
 )
 from cruise.models.ranks import rank_shortest_path
+from cruise.models.routing import LegRouter, retime_route
+from cruise.models.schedule import CruisePlan, M2Settings
+from cruise.weather.sampling import GraphWeather
 
 _EPS_H = 1e-9  # slack on the grid ends, the speed bounds, the minimum stay and the tax threshold
 
@@ -60,6 +65,69 @@ class StayTax:
         """Tax of a stay of `stay_h` hours; "<=" holds up to threshold + 1e-9."""
         rate = self.eur_per_pax_le if stay_h <= self.threshold_h + _EPS_H else self.eur_per_pax_gt
         return rate * pax
+
+
+def retimed_slots(
+    router: LegRouter,
+    gw: GraphWeather,
+    cm: CostModel,
+    plan: CruisePlan,
+    ets: dict[int, float],
+    settings: M2Settings,
+    *,
+    h_max_m: float,
+    w_max_kn: float,
+) -> SlotEconomics:
+    """Weather per departure slot: leg k's fixed-point path re-flown at τ with its own speed.
+
+    Returns None for a slot whose re-timed route breaks `h_max_m` / `w_max_kn`. Results are
+    cached per (k, τ). A `SnapshotError` (hour outside the weather window) is not caught.
+    """
+    cache: dict[tuple[int, float], LegEconomics | None] = {}
+
+    def slots(k: int, dep_h: float) -> LegEconomics | None:
+        if (k, dep_h) not in cache:
+            route = plan.routes[k - 1]
+            retimed = retime_route(
+                router,
+                gw,
+                cm,
+                route,
+                t_dep_h=dep_h,
+                v_kn=route.v_kn,
+                ets_factor=ets[k],
+                h_max_m=h_max_m,
+                w_max_kn=w_max_kn,
+            )
+            cache[k, dep_h] = (
+                leg_economics(cm, retimed, k, ets[k], settings.p_hotel_mw)
+                if retimed.within_limits
+                else None
+            )
+        return cache[k, dep_h]
+
+    return slots
+
+
+def taxes_by_stay(df: pd.DataFrame, stays: Sequence[CallEconomics]) -> list[StayTax | None]:
+    """Stay taxes from the KG rows (Q10), one entry per stay, matched on `seq` (stay i = seq i).
+
+    Raises:
+        ValueError: when a row's seq is outside 1..len(stays) or its port differs from the stay's.
+    """
+    taxes: list[StayTax | None] = [None] * len(stays)
+    for row in df.itertuples(index=False):
+        if not 1 <= row.seq <= len(stays):
+            raise ValueError(f"tax row seq {row.seq} outside 1..{len(stays)}")
+        if row.port_id != stays[row.seq - 1].port_id:
+            raise ValueError(
+                f"tax row seq {row.seq} is port {row.port_id}, the stay is "
+                f"{stays[row.seq - 1].port_id}"
+            )
+        taxes[row.seq - 1] = StayTax(
+            float(row.threshold_h), float(row.eur_per_pax_le), float(row.eur_per_pax_gt)
+        )
+    return taxes
 
 
 def _leg_eur(leg: LegEconomics, sail_h: float, eua_eur: float) -> float:

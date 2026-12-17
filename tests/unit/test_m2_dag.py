@@ -6,8 +6,16 @@ import numpy as np
 import pytest
 
 from cruise.models.bellman_ford import bellman_ford
-from cruise.models.m2_dag import StayTax, slot_grid, solve_dag, static_slots, time_graph
-from cruise.models.m2_lp import evaluate_schedule, solve_schedule
+from cruise.models.m2_dag import (
+    StayTax,
+    slot_grid,
+    solve_dag,
+    static_slots,
+    taxes_by_stay,
+    time_graph,
+)
+from cruise.models.m2_lp import ScheduleInfeasible, evaluate_schedule, solve_schedule
+from tests.constants import STAY_TAX_2026
 from tests.synthetic import THREE, TWO, toy_problem
 
 pytestmark = pytest.mark.unit
@@ -97,3 +105,48 @@ def test_negative_stay_arcs_match_bellman_ford(cm):
     pi, _ = bellman_ford(len(graph.labels), graph.arcs, graph.source)
     assert pi[graph.target] == pytest.approx(dag.path_eur, rel=1e-12)
     assert dag.path_eur == pytest.approx(dag.cost.total_eur, rel=1e-12)
+
+
+def test_slot_economics_move_the_departure(cm):
+    prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO)
+    static = solve_dag(prob, time_graph(prob, static_slots(prob), step_h=0.25))
+
+    def costly_late(k, t):
+        leg = prob.legs[k - 1]
+        return replace(leg, fuel_coef=3.0 * leg.fuel_coef) if k == 2 and t > 23.0 else leg
+
+    dag = solve_dag(prob, time_graph(prob, costly_late, step_h=0.25))
+    assert static.dep_h[1] > 23.0 and dag.dep_h[1] <= 23.0 + 1e-9
+    assert dag.legs[1].fuel_coef == prob.legs[1].fuel_coef
+
+
+def test_a_leg_without_safe_slot_is_infeasible(cm):
+    prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO)
+    with pytest.raises(ScheduleInfeasible, match="leg 2"):
+        time_graph(prob, lambda k, t: None if k == 2 else prob.legs[k - 1], step_h=0.25)
+
+
+def test_tax_step_lengthens_the_stay(cm):
+    prob = toy_problem(cm, (200.0, 200.0), (1.0, 1.0), TWO, tol=2.0)
+    taxes = [StayTax(12.0, 6.0, 4.0)]
+    no_tax = solve_dag(
+        prob, time_graph(prob, static_slots(prob), step_h=0.25, taxes=taxes, pax=0.0)
+    )
+    taxed = solve_dag(prob, time_graph(prob, static_slots(prob), step_h=0.25, taxes=taxes, pax=1e6))
+    lp = solve_schedule(prob)
+    assert no_tax.dep_h[1] - no_tax.arr_h[0] <= 12.0 + 1e-9
+    assert lp.dep_h[1] - lp.arr_h[0] <= 12.0 + 1e-9  # the LP cannot see the step
+    assert taxed.dep_h[1] - taxed.arr_h[0] > 12.0 and taxed.tax_eur == pytest.approx(4e6)
+    assert taxed.path_eur == pytest.approx(taxed.cost.total_eur + taxed.tax_eur, rel=1e-12)
+
+
+def test_taxes_by_stay_maps_barcelona(calm_problem):
+    taxes = taxes_by_stay(STAY_TAX_2026, calm_problem.stays)
+    assert taxes == [StayTax(12.0, 6.0, 4.0), None, None, None, None]
+
+
+def test_taxes_by_stay_rejects_a_mismatched_port_or_seq(calm_problem):
+    with pytest.raises(ValueError, match="port"):
+        taxes_by_stay(STAY_TAX_2026.assign(port_id="LGO"), calm_problem.stays)
+    with pytest.raises(ValueError, match="seq"):
+        taxes_by_stay(STAY_TAX_2026.assign(seq=9), calm_problem.stays)
