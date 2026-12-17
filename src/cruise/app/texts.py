@@ -33,6 +33,17 @@ SIDEBAR_NOTE = "Résultats de modèle sous hypothèses : voir « Méthode & sour
 
 KG_HINT = " — lancez `make up` puis `make seed`."
 KG_EMPTY = "Graphe de connaissances vide : lancez `make seed`."
+NO_ROUTE = "Aucune route trouvée par M1 (pas une preuve d'infaisabilité) : {}"
+INFEASIBLE = "M2 : aucun horaire ne respecte les fenêtres : {}"
+NO_FRONT = (
+    'Aucun front enregistré pour ce scénario : lancez `make pareto SCENARIO={} ARGS="--save"`.'
+)
+FIXED_ROUTES = "Routes M1 figées au plan de base : seule la PL M2 est re-résolue."
+WEIGHTED_SUM = (
+    "Somme pondérée : elle ne trouve que les points supportés du front (Das & Dennis, 1997). "
+    "Le front exact est celui de l'ε-contrainte ci-dessous."
+)
+HIGHS_DUALS = "Duals de la PL résolue par HiGHS (SciPy), pas par le simplexe maison."
 REPLAY_NOTE = (
     "Les scénarios « rejeu » appliquent des champs météo de 2025 aux dates de la croisière : "
     "ce ne sont pas des conditions observées pendant cette croisière."

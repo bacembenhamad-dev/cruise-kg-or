@@ -1,9 +1,14 @@
+import pandas as pd
 import pytest
 
 from cruise.app.texts import ENERGY_PARAMS, EQUATIONS, KG_HINT, SHIP_FACTS
+from cruise.kg.runs import RUN_LIST_COLUMNS
+from cruise.models.dijkstra import NoRoute
+from cruise.models.m2 import m2_context
 from tests.app_helpers import fresh_caches as fresh_caches
 from tests.app_helpers import run_page
 from tests.constants import COMPAT_2026
+from tests.kg_fakes import fake_kg
 
 pytestmark = pytest.mark.unit
 
@@ -47,3 +52,85 @@ def test_method_page_without_the_graph(monkeypatch):
     at = run_page("method")
     assert not at.exception and len(at.latex) == len(EQUATIONS)
     assert any("make up" in e.value for e in at.error)
+
+
+R = "MSC-MERAVIGLIA-2026-07-20"
+
+
+@pytest.fixture(scope="module")
+def calm_ctx():
+    with pytest.MonkeyPatch.context() as mp:
+        fake_kg(mp)
+        ctx = m2_context(["calm"], "t", "t")
+    return ctx
+
+
+def _live(monkeypatch, calm_ctx, calm_plan, legs, land, runs=None, plan=None):
+    def get_plan(*a):
+        if isinstance(plan, Exception):
+            raise plan
+        return calm_plan
+
+    for name, val in {
+        "kg_problem": lambda: None,
+        "context": lambda *a: calm_ctx,
+        "plan": get_plan,
+        "published_lines": lambda *a: legs,
+        "land": lambda: land,
+        "runs": lambda: pd.DataFrame(columns=RUN_LIST_COLUMNS) if runs is None else runs,
+    }.items():
+        monkeypatch.setattr(f"cruise.app.data.{name}", val)
+
+
+def test_map_page(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("map")
+    assert not at.exception
+    assert len(at.get("plotly_chart")) == 1 and at.slider(key="hour")
+
+
+def test_map_page_when_m1_finds_no_route(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land, plan=NoRoute("leg 1 (MRS → BCN)"))
+    at = run_page("map")
+    assert not at.exception
+    assert at.error[0].value.startswith("Aucune route trouvée par M1")
+    assert len(at.get("plotly_chart")) == 1
+
+
+def test_optimise_page(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    assert not at.exception
+    assert any("HiGHS" in c.value for c in at.caption)
+    assert any("make pareto SCENARIO=calm" in i.value for i in at.info)
+
+
+def _metric(at, label):
+    return next(m for m in at.metric if m.label == label).value
+
+
+def test_optimise_eua_slider_moves_the_ets_cost(monkeypatch, calm_ctx, calm_plan, legs, land):
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land)
+    at = run_page("optimise")
+    before = _metric(at, "Coût ETS au curseur (€)")
+    at.slider(key="eua").set_value(0).run()
+    assert not at.exception and _metric(at, "Coût ETS au curseur (€)") != before
+
+
+def test_optimise_page_shows_a_saved_front_point(
+    monkeypatch, calm_ctx, calm_plan, calm_rec, legs, land
+):
+    runs = pd.DataFrame(
+        [
+            [f"{R}:pareto:m2_calm:eps{e}", "pareto", "calm", 1000.0 + float(e), float(e), 3.0]
+            + [True, f"h{e}"]
+            for e in ("49.00", "50.00")
+        ],
+        columns=RUN_LIST_COLUMNS,
+    )
+    _live(monkeypatch, calm_ctx, calm_plan, legs, land, runs=runs)
+    monkeypatch.setattr("cruise.app.data.run", lambda rid: calm_rec)
+    at = run_page("optimise")
+    assert not at.exception
+    assert at.selectbox(key="pareto_point")
+    assert any(m.label == "Pente duale (€/h)" for m in at.metric)

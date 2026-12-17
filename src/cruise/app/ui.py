@@ -6,9 +6,12 @@ import streamlit as st
 
 from cruise.app import data
 from cruise.app.badges import STATUS_COLORS, STATUS_LABELS
-from cruise.app.texts import EGCS_LABELS, SCENARIO_LABELS, SIDEBAR_NOTE
+from cruise.app.texts import EGCS_LABELS, INFEASIBLE, NO_ROUTE, SCENARIO_LABELS, SIDEBAR_NOTE
 from cruise.config import load_config
 from cruise.data.seed_files import load_parameters
+from cruise.models.dijkstra import NoRoute
+from cruise.models.m2_lp import ScheduleInfeasible
+from cruise.models.schedule import CruisePlan
 
 
 class Choice(NamedTuple):
@@ -67,6 +70,17 @@ def kpi(label: str, value: str, status: str, delta: str | None = None) -> None:
     """A metric followed by its status badge (vérifié / calculé / hypothèse)."""
     st.metric(label, value, delta)
     st.badge(STATUS_LABELS[status], color=STATUS_COLORS[status])
+
+
+def plan_or_error(choice: Choice) -> CruisePlan | None:
+    """The live plan of the choice, or None after showing why M1 or M2 found nothing."""
+    try:
+        return data.plan(choice.scenario, choice.egcs, choice.h_max_m)
+    except NoRoute as exc:
+        st.error(NO_ROUTE.format(exc))
+    except ScheduleInfeasible as exc:
+        st.error(INFEASIBLE.format(exc))
+    return None
 
 
 def stop_on_kg_problem() -> None:
