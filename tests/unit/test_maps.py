@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from cruise.viz.maps import hs_map
+from cruise.data.fleet import load_ports
+from cruise.viz.maps import hs_map, routes_map
 from cruise.weather.snapshot import SnapshotError, index_at
 
 
@@ -73,3 +74,42 @@ def test_hs_map_draws_m1_routes_after_the_legs(scen, legs):
         "M1 leg 2",
     ]
     assert fig.data[-1].line.dash == "dash"
+
+
+@pytest.mark.unit
+def test_land_is_drawn_from_the_seed_polygon(scen, legs, land):
+    fig = hs_map(scen["calm"], 9, legs, land=land)
+    assert fig.data[0].name == "Terre" and fig.data[0].fill == "toself"
+    assert None in list(fig.data[0].lon)
+    geo = fig.layout.geo
+    assert not any(
+        [
+            geo.showland,
+            geo.showocean,
+            geo.showcoastlines,
+            geo.showcountries,
+            geo.showlakes,
+            geo.showrivers,
+        ]
+    )
+    assert geo.bgcolor == "rgb(225, 238, 248)"
+
+
+@pytest.mark.unit
+def test_without_land_the_cli_map_keeps_its_layers(scen, legs):
+    fig = hs_map(scen["calm"], 9, legs)
+    assert fig.data[0].name == "Hs (m)" and fig.layout.geo.showland is True
+
+
+@pytest.mark.unit
+def test_colourbar_sits_left_of_the_map(scen, legs):
+    assert hs_map(scen["calm"], 9, legs).data[0].marker.colorbar.x < 0
+
+
+@pytest.mark.unit
+def test_routes_map_one_trace_per_series(legs, land):
+    ports = load_ports()
+    fig = routes_map({"Publié": legs, "Optimisé": legs}, ports, land)
+    assert [t.name for t in fig.data] == ["Terre", "Publié", "Optimisé", "Ports"]
+    assert list(fig.data[-1].text) == ports["id"].tolist()
+    assert fig.layout.geo.showland is False

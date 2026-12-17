@@ -5,8 +5,10 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry.base import BaseGeometry
 
 from cruise.config import load_config
 from cruise.data.fleet import PortCall
@@ -17,6 +19,9 @@ from cruise.weather.snapshot import WeatherSnapshot, index_at, load_scenarios
 HS_RANGE_M = (0.0, 7.0)
 OUT_DIR = Path("outputs")
 CREDIT = "Weather data by Open-Meteo.com (CC BY 4.0)"
+OCEAN = "rgb(225, 238, 248)"
+LAND = "rgb(235, 235, 225)"
+SERIES_COLOURS = ("black", "darkorange", "royalblue", "seagreen")
 MODEL_NAMES = {"meteofrance_wave": "Météo-France MFWAM", "ecmwf_ifs": "ECMWF IFS"}
 
 
@@ -49,19 +54,57 @@ def _rings(geom) -> list[np.ndarray]:
     return [np.asarray(p.exterior.coords) for p in polys if isinstance(p, Polygon)]
 
 
+def _land_trace(land: BaseGeometry) -> go.Scattergeo:
+    """Land as one filled trace "Terre": exterior rings joined with None."""
+    lon: list[float | None] = []
+    lat: list[float | None] = []
+    for ring in _rings(land):
+        lon += [*ring[:, 0], None]
+        lat += [*ring[:, 1], None]
+    return go.Scattergeo(
+        lon=lon,
+        lat=lat,
+        mode="lines",
+        fill="toself",
+        name="Terre",
+        fillcolor=LAND,
+        line={"width": 0.5, "color": "grey"},
+        hoverinfo="skip",
+    )
+
+
+def _offline_geos(fig: go.Figure) -> None:
+    """Frame the sea_graph bbox with every built-in layer off: the sea is the background."""
+    lon_min, lat_min, lon_max, lat_max = load_config()["sea_graph"]["bbox"]
+    fig.update_geos(
+        projection_type="mercator",
+        lonaxis_range=[lon_min, lon_max],
+        lataxis_range=[lat_min, lat_max],
+        showland=False,
+        showocean=False,
+        showcoastlines=False,
+        showcountries=False,
+        showlakes=False,
+        showrivers=False,
+        bgcolor=OCEAN,
+    )
+
+
 def hs_map(
     snap: WeatherSnapshot,
     hour_from_t0: float,
     legs: list[LineString],
     zones: dict[str, Zone] | None = None,
     routes: list[LineString] | None = None,
+    land: BaseGeometry | None = None,
 ) -> go.Figure:
     """Wave-height map at `hour_from_t0`: Hs markers, the legs, M1 routes, optional zones.
 
-    Trace order: "Hs (m)", then "Leg 1".."Leg n", then the dashed "M1 leg 1".."M1 leg k" of
-    `routes` (when given), then one trace per zone id. The subtitle
-    says whether the fields are a dated replay or synthetic; replays carry the Open-Meteo
-    credit as a note at the bottom.
+    With `land`, the land is drawn from that geometry (trace "Terre", first) and Plotly's
+    built-in layers are off, so the map works offline. Trace order: "Hs (m)", then
+    "Leg 1".."Leg n", then the dashed "M1 leg 1".."M1 leg k" of `routes` (when given), then
+    one trace per zone id. The subtitle says whether the fields are a dated replay or
+    synthetic; replays carry the Open-Meteo credit as a note at the bottom.
 
     Raises:
         SnapshotError: if the hour is outside the snapshot window.
@@ -69,6 +112,8 @@ def hs_map(
     hs = np.asarray(snap.fields["wave_height"][index_at(snap, hour_from_t0)], dtype=float)
     ok = np.isfinite(hs)
     fig = go.Figure()
+    if land is not None:
+        fig.add_trace(_land_trace(land))
     fig.add_trace(
         go.Scattergeo(
             lon=snap.lon[ok],
@@ -81,7 +126,7 @@ def hs_map(
                 "cmax": HS_RANGE_M[1],
                 "colorscale": "Viridis",
                 "size": 9,
-                "colorbar": {"title": "Hs (m)"},
+                "colorbar": {"title": "Hs (m)", "x": -0.02, "xanchor": "right"},
             },
             hovertemplate="Hs = %{marker.color:.2f} m<extra></extra>",
         )
@@ -120,18 +165,21 @@ def hs_map(
                 hoverinfo="text",
             )
         )
-    lon_min, lat_min, lon_max, lat_max = load_config()["sea_graph"]["bbox"]
-    fig.update_geos(
-        projection_type="mercator",
-        lonaxis_range=[lon_min, lon_max],
-        lataxis_range=[lat_min, lat_max],
-        showland=True,
-        landcolor="rgb(235, 235, 225)",
-        showocean=True,
-        oceancolor="rgb(225, 238, 248)",
-        showcountries=True,
-        resolution=50,
-    )
+    if land is not None:
+        _offline_geos(fig)
+    else:
+        lon_min, lat_min, lon_max, lat_max = load_config()["sea_graph"]["bbox"]
+        fig.update_geos(
+            projection_type="mercator",
+            lonaxis_range=[lon_min, lon_max],
+            lataxis_range=[lat_min, lat_max],
+            showland=True,
+            landcolor=LAND,
+            showocean=True,
+            oceancolor=OCEAN,
+            showcountries=True,
+            resolution=50,
+        )
     fig.update_layout(
         title={
             "text": (
@@ -155,6 +203,49 @@ def hs_map(
             showarrow=False,
             font={"size": 10},
         )
+    return fig
+
+
+def routes_map(
+    series: dict[str, list[LineString]], ports: pd.DataFrame, land: BaseGeometry
+) -> go.Figure:
+    """Routes over the seed land: "Terre", one line trace per series, then the "Ports" markers.
+
+    Each series is a list of (lon, lat) legs joined with None in one trace; colours cycle
+    through SERIES_COLOURS. `ports` has the columns id, name, lat, lon (`load_ports()`).
+    """
+    fig = go.Figure(_land_trace(land))
+    for n, (name, lines) in enumerate(series.items()):
+        lon: list[float | None] = []
+        lat: list[float | None] = []
+        for line in lines:
+            x, y = line.xy
+            lon += [*x, None]
+            lat += [*y, None]
+        fig.add_trace(
+            go.Scattergeo(
+                lon=lon,
+                lat=lat,
+                mode="lines",
+                name=name,
+                line={"width": 3, "color": SERIES_COLOURS[n % len(SERIES_COLOURS)]},
+            )
+        )
+    fig.add_trace(
+        go.Scattergeo(
+            lon=ports["lon"],
+            lat=ports["lat"],
+            mode="markers+text",
+            name="Ports",
+            text=ports["id"],
+            textposition="top center",
+            hovertext=ports["name"],
+            hoverinfo="text",
+            marker={"size": 7, "color": "crimson"},
+        )
+    )
+    _offline_geos(fig)
+    fig.update_layout(margin={"l": 10, "r": 10, "t": 30, "b": 10})
     return fig
 
 
