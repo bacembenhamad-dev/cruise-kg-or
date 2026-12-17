@@ -98,7 +98,7 @@ make dag SCENARIO=calm ARGS="--window-tol 2"    # the Barcelona tax step
 
 **Deviation from the spec (D3).** The spec says "M1 relancé par créneau". Re-routing at every slot is too slow (a `make route` of the 6 legs took 6.3 s wall on 2026-12-17, a bare container start 1.1 s, so about 46 re-routings would miss the < 2 s demo target), so the path of each leg stays the one of the M1 ↔ M2 fixed point and is re-timed at each departure slot (weather and limits re-read at that hour, a slot that breaks H_max / W_max is pruned). D_0 (Marseille) is fixed by the itinerary, so leg 1 has a single departure slot.
 
-**Barcelona tax.** Read from the graph (Q10): 6 EUR/pax for a stay of at most 12 h, 4 EUR/pax above. The column assignment (≤ 12 h → 6, > 12 h → 4) is inferred from the source row `BOE_2026_6642` (confidence medium), not read from a published tariff table. Passengers: 4 488 (double-occupancy berths of `BV_MERAVIGLIA`, **[H]**). With the default ±1 h windows the Barcelona stay is at most 12 h, so the tax is a constant 6 EUR/pax; `--window-tol 2` lets the stay exceed 12 h and shows the step. `w` is 0 by default, which is the M2-PL objective.
+**Barcelona tax.** Read from the graph (Q10): 6 EUR/pax for a stay of at most 12 h, 4 EUR/pax above. The column assignment (≤ 12 h → 6, > 12 h → 4) is inferred from the source row `BOE_2026_6642` (`confidence: medium` in `seed/regulations.yaml`), not read from a published tariff table. Passengers: 4 488 (double-occupancy berths of `BV_MERAVIGLIA`, **[H]**). With the default ±1 h windows the Barcelona stay is at most 12 h, so the tax is a constant 6 EUR/pax; `--window-tol 2` lets the stay exceed 12 h and shows the step. `w` is 0 by default, which is the M2-PL objective.
 
 Measured on 2026-12-17 (hybrid scrubber, H_max = 5 m, Δ = 15 min), `calm`. E2 bracket, cost in EUR (**[C]** gaps to OPT):
 
@@ -121,7 +121,7 @@ Measured on 2026-12-17 (hybrid scrubber, H_max = 5 m, Δ = 15 min), `calm`. E2 b
 | `calm` | 607529.43 | 607554.20 | 24.76 | 92 / 567 | 0.010 | 0.000 | 0.001 |
 | `mistral_2025_03` | 624526.16 | 624548.31 | 22.15 | 92 / 567 | 0.010 | 0.000 | 0.002 |
 
-Ranks and Bellman-Ford agree on all four runs, the E2 checks hold, and the ranks time (printed 0.000 s) and the build time (0.010 s) are under the spec's 0.1 s and the demo's 2 s. The whole `make dag` takes 7.4 to 8.3 s wall (one run each), almost all of it the M1 ↔ M2 fixed point that precedes the graph. Details and the `--w 5000` and `--window-tol 2` runs: `docs/data-quality.md`.
+Ranks and Bellman-Ford agree on all four runs, the E2 checks hold, and the ranks time (printed 0.000 s) and the build time (0.010 s) are under the spec's 0.1 s and the demo's 2 s. The whole `make dag` takes 7.4 to 8.3 s wall (one run each), of which the DAG part (build + ranks + Bellman-Ford) is at most about 0.02 s; the rest (container start, the M1 ↔ M2 fixed point, the E2 LPs) was not timed separately. Details and the `--w 5000` and `--window-tol 2` runs: `docs/data-quality.md`.
 
 ## Data and attribution
 Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*.
