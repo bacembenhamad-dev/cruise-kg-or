@@ -12,6 +12,7 @@ from cruise.models import m2
 from cruise.models.pareto import ComfortPoint, comfort_front, comfort_table
 from cruise.models.recover import OPTION_COLUMNS, RecoveryRun, option_table, recover_run
 from cruise.viz.maps import published_legs, routes_map
+from cruise.weather.snapshot import SnapshotError
 
 CHOICE_COLUMNS = [
     "Situation",
@@ -75,7 +76,13 @@ def run(env: Env) -> ExperimentResult:
     storm, h_storm = exp["storm_scenario"], float(exp["storm_h_max_m"])
     c = env.context(storm)
     points = comfort_front(lambda h: m2.plan_with(c, h), exp["h_max_sweep_m"])
-    rec = recover_run(env.context(storm, h_storm), env.driver, closed=[], situations=["STORM_LEG"])
+    snapshot_error = ""
+    try:
+        rec = recover_run(
+            env.context(storm, h_storm), env.driver, closed=[], situations=["STORM_LEG"]
+        )
+    except SnapshotError as exc:
+        rec, snapshot_error = RecoveryRun([], [], []), str(exc)
     tables = {**storm_tables(rec), "h_max_sweep": sweep_table(points)}
 
     chosen = next((s.chosen for s in rec.solved if s.chosen is not None), None)
@@ -96,7 +103,9 @@ def run(env: Env) -> ExperimentResult:
         "pas une limite de la compagnie.",
         "La météo est un rejeu (Mistral 28–31/03/2025), pas une observation de cette croisière.",
     ]
-    if not rec.solved:
+    if snapshot_error:
+        notes.append(f"Météo hors de la fenêtre du scénario : {snapshot_error}")
+    elif not rec.solved:
         notes.append("Aucune situation STORM_LEG détectée : le plan publié reste faisable.")
     elif chosen is None:
         notes.append("Aucune option faisable : la carte ne montre que le plan publié.")

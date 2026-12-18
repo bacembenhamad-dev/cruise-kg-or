@@ -112,3 +112,20 @@ def test_e3_run_without_storm_situation(calm_ctx, calm_plan, monkeypatch):
     r = e3.run(env)
     assert r.tables["choice"].empty and len(r.tables["h_max_sweep"]) > 0
     assert any("Aucune situation" in n for n in r.notes)
+
+
+def test_e3_snapshot_error_is_a_note(calm_ctx, calm_plan, monkeypatch):
+    from cruise.weather.snapshot import SnapshotError
+
+    _, env = _env(calm_ctx)
+    _patch(monkeypatch, calm_plan, RecoveryRun(calm_ctx.calls, [], []))
+
+    def boom(*a, **k):
+        raise SnapshotError("fenêtre trop courte")
+
+    monkeypatch.setattr(e3, "recover_run", boom)
+    r = e3.run(env)
+    assert set(r.tables) == {"options", "choice", "h_max_sweep"}
+    assert r.tables["options"].empty and r.tables["choice"].empty
+    assert set(r.figures) == {"routes"}
+    assert any("fenêtre trop courte" in n and "Météo hors" in n for n in r.notes)
