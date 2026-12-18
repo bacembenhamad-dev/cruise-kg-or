@@ -83,4 +83,4 @@ experiments:
   perturbation: 0.2   # relative size of the E6 perturbations [H] assumed
   perturbed: [k_prop, sfoc_t_per_mwh, p_hotel_mw]
   n_exp_values: [2.4, 3.5]
-  closures: [BCN, LGO, PMO, NAP, LIV]
+  closures: [BCN, LGO, PMO, NAP, LIV]   # ports closed one at a time in E5 [H] assumed, no closure data

@@ -140,6 +140,31 @@ def test_summary_table_rows_and_columns(calm_ctx, calm_plan):
     assert z["Alertes manquées"] == len(crossings(calm_plan.routes, regulatory))
 
 
+def _regulatory(c):
+    return [x for x in c.zones.values() if x.kind == "RegulatoryZone" and x.type != "ECA"]
+
+
+def test_summary_table_zones_detail_counts_crossings_per_zone(calm_ctx, calm_plan):
+    p = calm_ctx.zones["IT_MPA"].geometry.representative_point()
+    routes = list(calm_plan.routes)
+    routes[2] = replace(routes[2], line=LineString([(p.x - 0.01, p.y), (p.x + 0.01, p.y)]))
+    ablated = replace(calm_plan, routes=routes)
+    ports = port_rows(calm_ctx, COMPAT_FRAME, {"BCN": "PMI"}, n=3)
+    z = summary_table(calm_ctx, calm_plan, ports, (0, 0), calm_plan, ablated).iloc[2]
+    full = crossings(calm_plan.routes, _regulatory(calm_ctx))
+    cut = crossings(ablated.routes, _regulatory(calm_ctx))
+    assert z["Violations"] == 1 and z["Alertes manquées"] == len(cut)
+    assert (3, "IT_MPA") in cut and not any(zid == "IT_MPA" for _, zid in full)
+    detail = z["Détail"]
+    assert detail.startswith("legs en zone interdite : 3 (")
+    assert "IT_MPA × 1" in detail.split("passages sans zones : ")[1].split(" ; ")[0]
+    full_part = detail.split("passages du plan complet : ")[1].split(" ; ")[0]
+    assert "IT_MPA" not in full_part
+    for zid in {zid for _, zid in full}:
+        assert f"{zid} × {sum(x == zid for _, x in full)}" in full_part
+    assert detail.endswith(f"communs aux deux : {len(set(full) & set(cut))}")
+
+
 def test_summary_table_failed_plans_are_rows(calm_ctx, calm_plan):
     ports = port_rows(calm_ctx, COMPAT_FRAME, {"BCN": "PMI"}, n=3)
     df = summary_table(calm_ctx, calm_plan, ports, (0, 0), "aucune route MRS → BCN", "fenêtres")

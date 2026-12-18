@@ -1,6 +1,6 @@
 """E1 — published timetable vs M2-optimised plan, with the dual-slope Pareto front (spec §9.1)."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 import numpy as np
 import pandas as pd
@@ -33,13 +33,17 @@ LEGS_COLUMNS = [
     "Heures de mer M2",
 ]
 SAFETY_COLUMNS = ["Scénario", "Leg", "Départ publié (h)", "Hs max (m)", "Dans les limites"]
+UNSAFE = "publié hors limites"
 
 
-def totals_table(plans: Mapping[str, CruisePlan | str]) -> pd.DataFrame:
+def totals_table(
+    plans: Mapping[str, CruisePlan | str], unsafe: Collection[str] = ()
+) -> pd.DataFrame:
     """Published vs M2 totals, two rows per scenario; a `str` plan is a failure message.
 
     `Écart total (%)` is 100 (M2 − published) / published on the M2 row. A failed scenario is one
-    row of NaNs whose `Statut` is the message.
+    row of NaNs whose `Statut` is the message. The "Publié" row of a scenario in `unsafe` (its
+    published plan breaks the limits at the published hours) has `Statut` "publié hors limites".
     """
     rows: list[dict] = []
     for name, plan in plans.items():
@@ -64,7 +68,7 @@ def totals_table(plans: Mapping[str, CruisePlan | str]) -> pd.DataFrame:
                         if label == "M2"
                         else np.nan
                     ),
-                    "Statut": "ok",
+                    "Statut": UNSAFE if label == "Publié" and name in unsafe else "ok",
                 }
             )
     return pd.DataFrame(rows, columns=TOTALS_COLUMNS)
@@ -90,8 +94,9 @@ def legs_table(plans: Mapping[str, CruisePlan]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=LEGS_COLUMNS)
 
 
-def published_safety(c: M2Context, plan: CruisePlan, scenario: str = "calm") -> pd.DataFrame:
-    """Each published route flown at its published departure hour and speed, against the limits."""
+def published_safety(c: M2Context, plan: CruisePlan, scenario: str) -> pd.DataFrame:
+    """Each published route of `scenario` flown at its published departure hour and speed, in the
+    weather of `c`, against the limits of `c`."""
     rows = []
     legs = zip(plan.published_routes, plan.published_problem.legs, strict=True)
     for k, (route, leg) in enumerate(legs):
@@ -138,7 +143,8 @@ def pareto_calm_table(c: M2Context, plan: CruisePlan, points: int) -> pd.DataFra
 
 
 def run(env: Env) -> ExperimentResult:
-    """E1 on the configured scenarios; the Pareto front and safety check are on calm."""
+    """E1 on the configured scenarios: totals and legs, the published plan re-checked at its
+    published hours in each scenario with a plan, and the Pareto front on calm."""
     scenarios = env.cfg["experiments"]["scenarios"]
     results = {s: safe(lambda s=s: env.plan(s)) for s in scenarios}
     plans = {s: p if p is not None else msg for s, (p, msg) in results.items()}
@@ -148,16 +154,39 @@ def run(env: Env) -> ExperimentResult:
         "Conclusion légitime : gain sous les hypothèses du modèle",
     ]
     notes += [f"Temps de résolution LP ({s}) : {p.schedule.solve_s:.2f} s" for s, p in ok.items()]
-    tables = {"totals": totals_table(plans), "legs": legs_table(ok)}
+
+    checks: list[pd.DataFrame] = []
+    unsafe: list[str] = []
+    for s, p in ok.items():
+        df, err = safe(lambda s=s, p=p: published_safety(env.context(s), p, s))
+        if df is None:
+            notes.append(f"Plan publié ({s}) non contrôlé aux heures publiées : {err}")
+            continue
+        checks.append(df)
+        bad = df[~df["Dans les limites"]]
+        if not bad.empty:
+            unsafe.append(s)
+            c = env.context(s)
+            legs = ", ".join(
+                f"{leg} (Hs max {hs:.2f} m)"
+                for leg, hs in zip(bad["Leg"], bad["Hs max (m)"], strict=True)
+            )
+            notes.append(
+                f"Plan publié hors limites ({s}, Hs ≤ {c.h_max_m:g} m, vent ≤ {c.w_max_kn:g} kn) "
+                f"aux heures publiées : {legs} ; son coût n'est pas celui d'un plan sûr."
+            )
+
+    tables = {"totals": totals_table(plans, unsafe), "legs": legs_table(ok)}
     figures = {}
+    part = tables["legs"]
     for s in ok:
-        part = tables["legs"]
         figures[f"speeds_{s}"] = speeds_figure(
             part[part["Scénario"] == s].reset_index(drop=True), s
         )
+    if checks:
+        tables["published_safety"] = pd.concat(checks, ignore_index=True)
     if "calm" in ok:
         c = env.context("calm")
-        tables["published_safety"] = published_safety(c, ok["calm"])
         tables["pareto_calm"] = pareto_calm_table(c, ok["calm"], env.cfg["pareto"]["points"])
         figures["pareto_calm"] = pareto_figure(tables["pareto_calm"])
     return ExperimentResult("E1", "Plan publié vs optimisé", tables, figures, tuple(notes))

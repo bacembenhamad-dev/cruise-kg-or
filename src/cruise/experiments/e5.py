@@ -1,5 +1,6 @@
 """E5 — ablation of the KG context: no port filter, a uniform ETS factor, no zones."""
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 
@@ -121,6 +122,12 @@ def _regulatory_alerts(c: M2Context) -> list[Zone]:
     return [z for z in c.zones.values() if z.kind == "RegulatoryZone" and z.type != "ECA"]
 
 
+def zone_counts(pairs: Iterable[tuple[int, str]]) -> str:
+    """`(leg, zone id)` crossings as "ZONE × n" per zone, sorted by zone id; "—" when none."""
+    counts = Counter(zid for _, zid in pairs)
+    return ", ".join(f"{zid} × {n}" for zid, n in sorted(counts.items())) or NONE
+
+
 def summary_table(
     c: M2Context,
     plan: CruisePlan,
@@ -131,7 +138,11 @@ def summary_table(
 ) -> pd.DataFrame:
     """One row per ablation. `ports` is `port_rows`, `alerts` the draft-conflict situations
     detected with the true and with the ablated Q1 frame, `phi` and `zones` the ablated plans
-    (or the message of the model failure that prevented them)."""
+    (or the message of the model failure that prevented them).
+
+    The zones row's `Détail` names the legs in a no-go zone, counts the (leg, zone) crossings of
+    the non-ECA regulatory zones per zone for the ablated plan and for `plan`, and gives how many
+    (leg, zone) pairs the two plans share."""
     rows: list[list] = []
 
     violating = ports.loc[ports["Choix incompatible"], "Port fermé"]
@@ -173,14 +184,22 @@ def summary_table(
         bans = crossings(zones.routes, c.ctx.no_go)
         legs = sorted({k for k, _ in bans})
         names = ", ".join(f"{k} ({zones.routes[k - 1].a} → {zones.routes[k - 1].b})" for k in legs)
+        cut = crossings(zones.routes, _regulatory_alerts(c))
+        full = crossings(plan.routes, _regulatory_alerts(c))
+        detail = [
+            f"legs en zone interdite : {names}" if legs else "aucun leg en zone interdite",
+            f"passages sans zones : {zone_counts(cut)}",
+            f"passages du plan complet : {zone_counts(full)}",
+            f"communs aux deux : {len(set(cut) & set(full))}",
+        ]
         rows.append(
             [
                 "Zones",
                 "Zones d'exclusion et rejet ouvert",
                 len(legs),
                 zones.optimised.total_eur - plan.optimised.total_eur,
-                len(crossings(zones.routes, _regulatory_alerts(c))),
-                f"legs en zone interdite : {names}" if legs else "aucun leg en zone interdite",
+                len(cut),
+                " ; ".join(detail),
             ]
         )
     df = pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
@@ -250,8 +269,11 @@ def run(env: Env) -> ExperimentResult:
         "plan ablaté moins son ETS réévalué avec les vrais φ, le regret son coût réel moins "
         "celui du plan complet.",
         "Sans zones : le routage perd les zones d'exclusion (no_go) et de rejet ouvert ; "
-        "« Alertes manquées » compte les passages des legs dans les zones réglementaires "
-        "autres que l'ECA (qui couvre toute la mer) ; les alertes météo relèvent d'E3.",
+        "« Alertes manquées » compte les passages (leg, zone) du plan sans zones dans les zones "
+        "réglementaires autres que l'ECA (qui couvre toute la mer), alertes que le système "
+        "ablaté ne peut pas lever ; les alertes météo relèvent d'E3. « Détail » les compte par "
+        "zone, à côté de ceux du plan complet (qui les signale) et du nombre de passages communs "
+        "aux deux plans ; la zone d'exclusion figure aussi dans « Violations ».",
     ]
     for label, e in (("φ uniforme", phi_err), ("Sans zones", zones_err)):
         if e:
