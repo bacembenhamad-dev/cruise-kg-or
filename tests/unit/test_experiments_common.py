@@ -1,0 +1,146 @@
+import pandas as pd
+import plotly.graph_objects as go
+import pytest
+from neo4j.exceptions import ServiceUnavailable
+
+from cruise.config import load_config
+from cruise.experiments.__main__ import KG_DOWN, KG_EMPTY, main
+from cruise.experiments.common import ExperimentEnv, ExperimentResult, md_table, safe, write_result
+from cruise.models.dijkstra import NoRoute
+from tests.experiment_fakes import FakeEnv
+
+pytestmark = pytest.mark.unit
+
+
+class _Driver:
+    def __init__(self, down: bool):
+        self.down = down
+
+    def verify_connectivity(self):
+        if self.down:
+            raise ServiceUnavailable("down")
+
+    def close(self):
+        pass
+
+
+def _patch_main(monkeypatch, *, down=False, seeded=True, runner=None):
+    monkeypatch.setattr("cruise.kg.driver.get_driver", lambda: _Driver(down))
+    monkeypatch.setattr("cruise.kg.queries.is_seeded", lambda driver, imo: seeded)
+    if runner is not None:
+        monkeypatch.setattr("cruise.experiments.runner", runner)
+    monkeypatch.setattr(
+        "cruise.experiments.common.ExperimentEnv",
+        lambda cfg, driver: FakeEnv(cfg, {}, {}, driver),
+    )
+
+
+def test_md_table_formats_floats_and_header():
+    df = pd.DataFrame({"Leg": ["MRS → BCN"], "Coût (€)": [1234.5678]})
+    assert md_table(df).splitlines() == [
+        "| Leg | Coût (€) |",
+        "|---|---|",
+        "| MRS → BCN | 1234.57 |",
+    ]
+
+
+def test_md_table_nan_is_a_dash():
+    assert md_table(pd.DataFrame({"τ": [float("nan")]})).splitlines()[-1] == "| — |"
+
+
+def test_write_result_writes_csv_html_and_md(tmp_path):
+    res = ExperimentResult(
+        "E9",
+        "Essai",
+        {"t": pd.DataFrame({"a": [1.0]})},
+        {"f": go.Figure()},
+        ("Hypothèse : aucune.",),
+    )
+    paths = write_result(res, tmp_path, elapsed_s=1.25)
+    assert {p.name for p in paths} == {"e9_t.csv", "e9_f.html", "e9.md"}
+    md = (tmp_path / "e9.md").read_text(encoding="utf-8")
+    assert md.startswith("# E9 — Essai") and "Durée : 1.2 s" in md and "Hypothèse : aucune." in md
+
+
+def test_write_result_twice_is_identical(tmp_path):
+    res = ExperimentResult("E9", "Essai", {"t": pd.DataFrame({"a": [1.0, 2.0]})})
+    write_result(res, tmp_path, 1.0)
+    first = (tmp_path / "e9_t.csv").read_bytes()
+    (tmp_path / "e9_old.csv").write_text("stale")
+    write_result(res, tmp_path, 1.0)
+    assert (tmp_path / "e9_t.csv").read_bytes() == first
+    assert not (tmp_path / "e9_old.csv").exists()
+
+
+def test_write_result_without_tables_writes_only_the_md(tmp_path):
+    assert [p.name for p in write_result(ExperimentResult("E9", "x", {}), tmp_path, 0.0)] == [
+        "e9.md"
+    ]
+
+
+def test_safe_turns_model_failures_into_messages():
+    def boom():
+        raise NoRoute("aucune route MRS → BCN")
+
+    assert safe(boom) == (None, "aucune route MRS → BCN")
+    assert safe(lambda: 3) == (3, "")
+
+
+def test_safe_lets_other_errors_through():
+    with pytest.raises(KeyError):
+        safe(lambda: {}["x"])
+
+
+def test_env_caches_contexts_and_plans(monkeypatch, calm_ctx, calm_plan):
+    calls = []
+    monkeypatch.setattr(
+        "cruise.models.m2.m2_context", lambda argv, *a, **k: calls.append(argv) or calm_ctx
+    )
+    monkeypatch.setattr("cruise.models.m2.plan_with", lambda c, h: calls.append(h) or calm_plan)
+    env = ExperimentEnv(load_config(), driver=None)
+    assert env.plan("calm") is env.plan("calm", 5.0)
+    assert calls == [["calm", "--h-max", "5.0"], 5.0]
+
+
+def test_env_caches_a_failed_plan_as_its_exception(monkeypatch, calm_ctx):
+    calls = []
+    monkeypatch.setattr("cruise.models.m2.m2_context", lambda argv, *a, **k: calm_ctx)
+
+    def fail(c, h):
+        calls.append(h)
+        raise NoRoute("leg 1")
+
+    monkeypatch.setattr("cruise.models.m2.plan_with", fail)
+    env = ExperimentEnv(load_config(), driver=None)
+    for _ in range(2):
+        with pytest.raises(NoRoute):
+            env.plan("calm", 4.0)
+    assert calls == [4.0]
+
+
+def test_main_runs_only_the_named_experiments(monkeypatch, tmp_path, capsys):
+    ran = []
+    _patch_main(
+        monkeypatch,
+        seeded=True,
+        runner=lambda name: lambda env: ran.append(name) or ExperimentResult(name, "x", {}),
+    )
+    assert main(["E3", "--out", str(tmp_path)]) == 0
+    assert ran == ["E3"] and {p.name for p in tmp_path.iterdir()} == {"e3.md"}
+    assert "E3 :" in capsys.readouterr().out
+
+
+def test_main_unknown_name_exits_2(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["E9"])
+    assert e.value.code == 2 and "E0" in capsys.readouterr().err
+
+
+def test_main_neo4j_down_exits_1(monkeypatch, capsys):
+    _patch_main(monkeypatch, down=True)
+    assert main([]) == 1 and capsys.readouterr().out.strip() == KG_DOWN
+
+
+def test_main_empty_graph_exits_1(monkeypatch, capsys):
+    _patch_main(monkeypatch, seeded=False)
+    assert main([]) == 1 and capsys.readouterr().out.strip() == KG_EMPTY

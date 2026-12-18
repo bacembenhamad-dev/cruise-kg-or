@@ -2,8 +2,9 @@
 DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
+EXP ?=
 
-.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare shell
+.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare experiments shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -66,6 +67,10 @@ recover:      ## M3 schedule recovery: make recover SCENARIO=calm ARGS="--closed
 
 compare:      ## compare two saved runs: make compare ARGS="<run_a> <run_b>" (or ARGS=--list)
 	$(RUN) dev uv run python -m cruise.models.compare $(ARGS)
+
+# make experiments [EXP="E1 E3"] — E0–E6 tables and figures in outputs/experiments/
+experiments:  ## validation experiments E0–E6 (after make up and make seed)
+	$(RUN) dev uv run python -m cruise.experiments $(EXP)
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash

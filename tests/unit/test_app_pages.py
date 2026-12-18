@@ -17,7 +17,6 @@ from cruise.app.texts import (
 )
 from cruise.kg.runs import RUN_LIST_COLUMNS
 from cruise.models.dijkstra import NoRoute
-from cruise.models.m2 import m2_context
 from cruise.models.m2_lp import ScheduleInfeasible
 from cruise.models.recover import RecoveryRun, SolvedSituation
 from cruise.models.recovery import FEASIBLE, INFEASIBLE, Option, Situation
@@ -25,7 +24,6 @@ from cruise.weather.snapshot import SnapshotError
 from tests.app_helpers import fresh_caches as fresh_caches
 from tests.app_helpers import run_page
 from tests.constants import COMPAT_2026
-from tests.kg_fakes import fake_kg
 from tests.recovery_fakes import fake_result
 
 pytestmark = pytest.mark.unit
@@ -73,14 +71,6 @@ def test_method_page_without_the_graph(monkeypatch):
 
 
 R = "MSC-MERAVIGLIA-2026-07-20"
-
-
-@pytest.fixture(scope="module")
-def calm_ctx():
-    with pytest.MonkeyPatch.context() as mp:
-        fake_kg(mp)
-        ctx = m2_context(["calm"], "t", "t")
-    return ctx
 
 
 def _live(monkeypatch, calm_ctx, calm_plan, legs, land, runs=None, plan=None):

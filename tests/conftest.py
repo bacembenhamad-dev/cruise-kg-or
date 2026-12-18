@@ -245,3 +245,15 @@ def mistral_42_plan(router, sea_graph, scen, cm, published_legs, params):
         h_max_m=4.2,
         w_max_kn=45.0,
     )
+
+
+@pytest.fixture(scope="session")
+def calm_ctx():
+    """The M2 context of the calm scenario, built over the fake knowledge graph."""
+    from cruise.models.m2 import m2_context
+    from tests.kg_fakes import fake_kg
+
+    with pytest.MonkeyPatch.context() as mp:
+        fake_kg(mp)
+        ctx = m2_context(["calm"], "t", "t")
+    return ctx
