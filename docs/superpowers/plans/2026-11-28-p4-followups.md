@@ -5,7 +5,7 @@ Minor findings from the P4 task reviews and the final whole-branch review, defer
 ## Before P10
 
 - **Exact time-expanded M1 routing, or an infeasibility check for NoRoute (I1).** Today a NoRoute means that M1 found no route with the arcs pruned at its estimated passage hours of pass p. It is not a proof of infeasibility: an independent time-expanded check found later-arriving detours where M1 reports NoRoute. Plan it with P7, which builds the same acyclic (node, t) graph, solved with the Ch7 rank algorithm. → P7: `ranks.py` exists; the (node, hour) graph is still to build, see the P7 follow-ups.
-- A NoRoute on one leg aborts the whole itinerary run (no table, no map). For E3, print the other legs and mark the infeasible one.
+- A NoRoute on one leg aborts the whole itinerary run (no table, no map). For E3, print the other legs and mark the infeasible one. — **partly done in P10**: the E3 sweep names the failing leg; the itinerary run still aborts
 - The column "Coût carburant + ETS (€)" includes the comfort penalty when lambda_C > 0. Rename or split it before the P6 sweep.
 - Missing weather is costed as calm (rho = 1), so Dijkstra can be drawn into data gaps.
 - Review Focus 5 is only nominal today: seeding already drops unknown applies_to ids, so routing_context's SeedError cannot be reached from a real seed. Keep the P3 typo item open (P3 Task 6: applies_to ids matching neither a Port nor a zone are silently dropped).

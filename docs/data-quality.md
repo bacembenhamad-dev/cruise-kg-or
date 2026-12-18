@@ -365,3 +365,25 @@ Measured on 2026-12-17 against commit da635a1 (branch `p9-dashboard`), with `mak
 
   The first page load (Fiche navire, cold browser session) was not timed; the page rendered in under 5 s.
 - **Not checked.** Browsers other than Chromium; the values inside the canvas-drawn dataframes (the tables are covered by unit tests, not read from the DOM); `--window-tol` variants (the dashboard uses the default 1 h); the Scénarios comparés values beyond "no error". Cosmetic findings are in `docs/superpowers/plans/2026-12-17-p9-followups.md`.
+
+## 2026-12-18 — Experiments E0–E6 (P10)
+
+Measured on 2026-12-18 with the code of commit 82750d4 (branch `p10-experiments`), Neo4j already seeded, hybrid scrubber. `make experiments` reads the graph and writes only under `outputs/experiments/` (git-ignored). Results, hypotheses and limits: `docs/experiments.md`; this entry records the runs and what they say about the data.
+
+**Runs.** Wall times are one run each under Docker, taken with `date` around the `make` call (container start included); per-experiment times are the CLI's own `E<N> : <s> s` lines. Not benchmarks.
+
+| Run | Exit | Wall (s) | E0 | E1 | E2 | E3 | E4 | E5 | E6 |
+|---|---|---|---|---|---|---|---|---|---|
+| `make experiments` (reference, `outputs/experiments_run.log`) | 0 | 107 | 3.4 | 6.1 | 0.2 | 13.8 | 1.5 | 7.5 | 66.9 |
+| `make experiments EXP="E0 E2 E4"` (determinism) | 0 | 13 | 2.7 | | 2.5 | | 1.4 | | |
+| `make experiments EXP="--out outputs/experiments_check"` (second full run) | 0 | 97 | 3.7 | 5.3 | 0.2 | 11.1 | 1.5 | 7.2 | 62.6 |
+
+E2 takes 0.2 s in a full batch because it reuses the plans E1 built (plans are cached per scenario and H_max inside one batch) and 2.5 s alone. E6 dominates: nine perturbations, each a calm plan and an M3 storm recovery. The LP solve times printed by E1 were 0.03 s per scenario in the reference run and 0.02 to 0.06 s in the second run.
+
+**Determinism.** After the subset run, `cmp` found the 10 CSV files of E0, E2 and E4 identical to the reference run's, and the files of E1, E3, E5 and E6 were not rewritten. The second full run gave all 20 CSV files and all 12 HTML files byte-identical to the reference run; its `e<N>.md` files differ only in the duration line and E1's LP solve times.
+
+**What the run says about the data.**
+- No new data issue. The run reproduces the known ones: 9 of the 64 published pairs are outside ±8 % of Pub. 151 (median 1.02, min 0.96, max 2.96, the summary of the 2026-11-27 sea-graph entry), none an itinerary leg; every E3 option carries the La Goulette draft conflict ("LGO : tirant d'eau contradictoire selon les sources") and the PMI option the unverifiable Palma cap.
+- **Q1 matters for substitutes.** Without the Q1 filter (E5), the nearest substitute candidates include ports that Q1 marks incompatible: CEQ and VFR for a BCN closure, one each for NAP and LIV (BON and PRF, the unfiltered candidates absent from the Q1 list). For BCN the unfiltered choice is VFR. Closures are scenario inputs **[H]**.
+- **The published baseline is checked at published hours on `calm` only** (E1 `published_safety`), where Hs is 0 everywhere; the `jul_2025` and `mistral_2025_03` published costs are not re-checked at their published hours. A gap in the check, listed in the P10 follow-ups.
+- **E3 is unchanged since P8.** The 11 storm options, their costs and the choice equal the P8 `make recover` run at H_max = 4.0 m **[H]** (P8 entry above); the E2 `calm` bracket equals the P7 table of the README.

@@ -8,14 +8,14 @@ Findings from the P5 task reviews and the final whole-branch review that the fin
 - **P6 (scenario runs from the CLI): `--map-hour` is accepted by the m2 CLI and ignored.** `m2.main` reuses m1's parser. Drop the option from the m2 parser, or draw the M2 routes on the map.
 - **P6: a jointly infeasible window set names no leg.** When every leg meets its own bounds but the windows, stays and T_end together are infeasible, the CLI prints HiGHS's English message (`M2 : aucun horaire ne respecte les fenêtres : passe j : HiGHS: ...`) with no leg or call named. Review Focus 1 is only partly met. P6's ε-constraint sweep will hit this case; name the binding chain (or at least the calls) in French.
 - **P6: `M2Settings` validation lives only in `m2_settings`.** `dataclasses.replace(settings, max_passes=0)` reaches `plan_cruise` and fails with `UnboundLocalError`; `p_hotel_mw` is not validated at all. Move every check to `M2Settings.__post_init__` and add `p_hotel_mw` > 0 (finite). P6 builds settings variants for its scenarios.
-- **P10 (E1): the pass-1 published baseline is checked only at the hours M1 routed it.** Its routes are computed at P4's v̄, then costed at the published hours; `within_limits` of those routes is not re-checked at the published hours. Re-evaluate the pass-1 routes' weather at the published hours before E1 quotes the published cost as "safe".
+- **P10 (E1): the pass-1 published baseline is checked only at the hours M1 routed it.** Its routes are computed at P4's v̄, then costed at the published hours; `within_limits` of those routes is not re-checked at the published hours. Re-evaluate the pass-1 routes' weather at the published hours before E1 quotes the published cost as "safe". — **done in P10 for `calm`** (E1 `published_safety` re-flies each pass-1 route at its published hour and speed); `calm` has Hs 0 everywhere, so the check cannot fail there, and the `jul_2025` and `mistral_2025_03` baselines are not re-checked: carried to the P10 follow-ups
 - **P9 (tables read by the dashboard): the legs table has two length columns.** "nm publié" (pass-1 route) and "nm M2" (last-pass route) replace "nm"; P9 must read them under these names. — **done in P9** (the dashboard reads both through `m2_legs_table`)
 - **P6: the NoRoute line mixes two pass counters.** `passe j` is the M1 ↔ M2 fixed-point pass, `(pass p)` M1's own pass, in one line whose body is English. Make the M1 message French, or say which pass is which.
 
 ## Minor, any later phase
 
 - The refinement cap (30 re-solves) is visible only as a solve count of 31 in the header; no warning line says the cap was hit (never reached in the five P5 runs: 12 to 14 solves).
-- At a refined optimum the ±δ slopes differ from the dual by up to 0.5 EUR/h (calm: cruise hour 2789.64 / 2790.05 / 2790.14). It is within the 2 % bracket; P10 should quote the dual, not a one-sided slope.
+- At a refined optimum the ±δ slopes differ from the dual by up to 0.5 EUR/h (calm: cruise hour 2789.64 / 2790.05 / 2790.14). It is within the 2 % bracket; P10 should quote the dual, not a one-sided slope. — **done in P10** (E4 `duals_calm` and `docs/experiments.md` quote the dual of each binding row)
 - `Schedule.taus` arrays (like `LegRoute`'s arc arrays) are mutable on a frozen dataclass.
 - `mistral_42_plan` and `calm_plan` duplicate `test_cruise_plan._plan`'s call to `plan_cruise`.
 
