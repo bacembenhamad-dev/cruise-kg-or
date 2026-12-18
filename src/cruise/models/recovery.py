@@ -263,11 +263,11 @@ def compliance(
     return None, tuple(dict.fromkeys(flags))
 
 
-def choose(results: Sequence[OptionResult]) -> OptionResult | None:
-    """Best feasible option: fewest flags, calls lost, calls changed, then lowest cost, then id."""
-    feasible = [r for r in results if r.status == FEASIBLE]
-    return min(
-        feasible,
+def ranked(results: Sequence[OptionResult]) -> list[OptionResult]:
+    """Feasible options, best first: fewest flags, calls lost, calls changed, then lowest cost,
+    then id."""
+    return sorted(
+        (r for r in results if r.status == FEASIBLE),
         key=lambda r: (
             len(r.flags),
             r.option.calls_lost,
@@ -275,5 +275,10 @@ def choose(results: Sequence[OptionResult]) -> OptionResult | None:
             r.total_eur,
             r.option.id,
         ),
-        default=None,
     )
+
+
+def choose(results: Sequence[OptionResult]) -> OptionResult | None:
+    """Best feasible option (first of `ranked`), None when none is feasible."""
+    best = ranked(results)
+    return best[0] if best else None

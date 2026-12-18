@@ -112,6 +112,39 @@ def pareto_figure(table: pd.DataFrame) -> go.Figure:
     return fig
 
 
+def tornado_figure(df: pd.DataFrame) -> go.Figure:
+    """E6: per perturbed parameter, a horizontal bar from the lowest to the highest M2 cost
+    reached (the base cost, at 0, included), relative to the base row."""
+    base = float(df.loc[df["Perturbation"] == "base", "Coût M2 (€)"].iloc[0])
+    spans: dict[str, list[float]] = {}
+    for name, cost in zip(df["Perturbation"], df["Coût M2 (€)"], strict=True):
+        if name == "base" or pd.isna(cost):
+            continue
+        param = name.split(" × ")[0].split(" = ")[0]
+        spans.setdefault(param, [0.0]).append(float(cost) - base)
+    names = sorted(spans, key=lambda p: max(spans[p]) - min(spans[p]))
+    low = [min(spans[p]) for p in names]
+    high = [max(spans[p]) for p in names]
+    fig = go.Figure(
+        go.Bar(
+            y=names,
+            x=[h - lo for lo, h in zip(low, high, strict=True)],
+            base=low,
+            orientation="h",
+            customdata=list(zip(low, high, strict=True)),
+            hovertemplate="%{y} : %{customdata[0]:.0f} à %{customdata[1]:.0f} €<extra></extra>",
+            marker={"color": COLOURS["pl"]},
+        )
+    )
+    fig.update_layout(
+        title="E6 — Sensibilité du coût M2 aux paramètres carburant (±20 %, n ∈ {2,4 ; 3,5})",
+        xaxis={"title": "Écart au coût M2 de base (€)"},
+        yaxis={"title": "Paramètre"},
+        template="plotly_white",
+    )
+    return fig
+
+
 def eua_figure(speeds: pd.DataFrame) -> go.Figure:
     """E4: speed per leg against the EUA price; legs with φ < 1 are dashed, φ in the legend."""
     fig = go.Figure()

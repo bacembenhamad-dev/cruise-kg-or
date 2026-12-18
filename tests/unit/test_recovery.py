@@ -22,6 +22,7 @@ from cruise.models.recovery import (
     conflict_situations,
     generate_options,
     option_legs,
+    ranked,
     substitute_candidates,
 )
 from tests.constants import COMPAT_2026
@@ -271,3 +272,10 @@ def test_conflict_situations_from_q1(calls):
     assert conflict_situations(COMPAT_2026, calls)[0].detail == (
         "LGO : tirant d'eau contradictoire selon les sources"
     )
+
+
+def test_ranked_first_is_choose():
+    rs = [_res("A", eur=3.0), _res("B", status=INFEASIBLE), _res("C", eur=1.0)]
+    assert ranked(rs)[0] is choose(rs) and all(r.status == FEASIBLE for r in ranked(rs))
+    assert [r.option.id for r in ranked(rs)] == ["C", "A"]
+    assert ranked([_res("B", status=INFEASIBLE)]) == [] and choose([]) is None
