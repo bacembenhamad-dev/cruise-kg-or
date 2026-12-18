@@ -95,6 +95,20 @@ def test_comfort_front_reports_the_values_without_a_plan(calm_plan):
 
 
 @pytest.mark.unit
+def test_comfort_front_snapshot_error_is_a_failure_point(calm_plan):
+    from cruise.weather.snapshot import SnapshotError
+
+    def plan_at(h):
+        if h < 4.0:
+            raise SnapshotError("heure 200 hors fenêtre")
+        return calm_plan
+
+    pts = comfort_front(plan_at, [3.5, 5.0])
+    assert [p.h_max_m for p in pts] == [5.0, 3.5] and pts[0].plan is calm_plan
+    assert pts[1].plan is None and pts[1].failure == "météo hors fenêtre : heure 200 hors fenêtre"
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("bad", [[5.0, 0.0], [5.0, float("nan")], [5.0, 5.0]])
 def test_comfort_front_rejects_bad_values(calm_plan, bad):
     with pytest.raises(ValueError):

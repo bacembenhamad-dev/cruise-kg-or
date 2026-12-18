@@ -114,6 +114,25 @@ def test_e3_run_without_storm_situation(calm_ctx, calm_plan, monkeypatch):
     assert any("Aucune situation" in n for n in r.notes)
 
 
+def test_e3_sweep_snapshot_error_is_a_row(calm_ctx, calm_plan, monkeypatch):
+    from cruise.weather.snapshot import SnapshotError
+
+    _, env = _env(calm_ctx)
+    monkeypatch.setattr(e3, "recover_run", lambda *a, **k: RecoveryRun(calm_ctx.calls, [], []))
+
+    def plan_at(c, h):
+        if h < 4.0:
+            raise SnapshotError("heure 200 hors fenêtre")
+        return calm_plan
+
+    monkeypatch.setattr(e3.m2, "plan_with", plan_at)
+    sweep = e3.run(env).tables["h_max_sweep"]
+    low = sweep["Hs max autorisée (m)"] < 4.0
+    assert low.sum() == 2
+    assert (sweep.loc[low, "Statut"] == "météo hors fenêtre : heure 200 hors fenêtre").all()
+    assert (sweep.loc[~low, "Statut"] == "faisable").all()
+
+
 def test_e3_snapshot_error_is_a_note(calm_ctx, calm_plan, monkeypatch):
     from cruise.weather.snapshot import SnapshotError
 

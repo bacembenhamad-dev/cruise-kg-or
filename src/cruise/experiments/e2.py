@@ -7,9 +7,9 @@ import numpy as np
 import pandas as pd
 
 from cruise.data.seed_files import load_parameters
-from cruise.experiments.common import Env, ExperimentResult
+from cruise.experiments.common import Env, ExperimentResult, safe
 from cruise.models.m2 import CruisePlan
-from cruise.models.m2_dag import bracket, bracket_ok
+from cruise.models.m2_dag import BRACKET_COLUMNS, bracket, bracket_ok
 from cruise.viz.figures import bracket_figure
 
 SCENARIOS = ("calm", "mistral_2025_03")
@@ -51,16 +51,30 @@ def bracket_tables(
 
 
 def run(env: Env) -> ExperimentResult:
-    """E2 on the calm and Mistral fixed points, over the config grids."""
+    """E2 on the calm and Mistral fixed points, over the config grids; a scenario whose plan or
+    bracket fails on a model error is left out with a note."""
     dag = env.cfg["dag"]
-    plans = {s: env.plan(s) for s in SCENARIOS}
-    df = bracket_tables(plans, dag["bracket_tangents"], dag["bracket_steps_min"])
-    notes = (
+    notes = [
         "Hypothèse : PL ≤ OPT ≤ DAG, écart → 0",
         "Conclusion légitime : cohérence mathématique des deux méthodes",
+    ]
+    frames = {}
+    for s in SCENARIOS:
+        df, err = safe(
+            lambda s=s: bracket_tables(
+                {s: env.plan(s)}, dag["bracket_tangents"], dag["bracket_steps_min"]
+            )
+        )
+        if df is None:
+            notes.append(f"Scénario {s} ignoré : {err}")
+        else:
+            frames[s] = df
+    bracket_df = (
+        pd.concat(frames.values(), ignore_index=True)
+        if frames
+        else pd.DataFrame(columns=["Scénario", *BRACKET_COLUMNS, "Encadrement vérifié"])
     )
-    figures = {
-        f"bracket_{s}": bracket_figure(df[df["Scénario"] == s].reset_index(drop=True), s)
-        for s in SCENARIOS
-    }
-    return ExperimentResult("E2", "Encadrement PL ≤ OPT ≤ DAG", {"bracket": df}, figures, notes)
+    figures = {f"bracket_{s}": bracket_figure(df, s) for s, df in frames.items()}
+    return ExperimentResult(
+        "E2", "Encadrement PL ≤ OPT ≤ DAG", {"bracket": bracket_df}, figures, tuple(notes)
+    )

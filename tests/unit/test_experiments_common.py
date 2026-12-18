@@ -1,10 +1,9 @@
 import pandas as pd
 import plotly.graph_objects as go
 import pytest
-from neo4j.exceptions import ServiceUnavailable
 
 from cruise.config import load_config
-from cruise.experiments.__main__ import KG_DOWN, KG_EMPTY, main
+from cruise.experiments.__main__ import KG_EMPTY, main
 from cruise.experiments.common import ExperimentEnv, ExperimentResult, md_table, safe, write_result
 from cruise.models.dijkstra import NoRoute
 from cruise.weather.snapshot import SnapshotError
@@ -13,20 +12,28 @@ from tests.experiment_fakes import FakeEnv
 pytestmark = pytest.mark.unit
 
 
+def _down_message(error: str) -> str:
+    """What the real `get_driver` raises when Neo4j is down or refuses the password."""
+    return (
+        f"Neo4j injoignable sur bolt://neo4j:7687 ({error}) : lancez `make up` "
+        "et vérifiez NEO4J_PASSWORD dans .env"
+    )
+
+
 class _Driver:
-    def __init__(self, down: bool):
-        self.down = down
-
-    def verify_connectivity(self):
-        if self.down:
-            raise ServiceUnavailable("down")
-
     def close(self):
         pass
 
 
-def _patch_main(monkeypatch, *, down=False, seeded=True, runner=None):
-    monkeypatch.setattr("cruise.kg.driver.get_driver", lambda: _Driver(down))
+def _patch_main(monkeypatch, *, down=None, seeded=True, runner=None):
+    """`down`: None, or the error name the fake `get_driver` reports in its RuntimeError."""
+
+    def get_driver():
+        if down is not None:
+            raise RuntimeError(_down_message(down))
+        return _Driver()
+
+    monkeypatch.setattr("cruise.kg.driver.get_driver", get_driver)
     monkeypatch.setattr("cruise.kg.queries.is_seeded", lambda driver, imo: seeded)
     if runner is not None:
         monkeypatch.setattr("cruise.experiments.runner", runner)
@@ -151,9 +158,34 @@ def test_main_unknown_name_exits_2(capsys):
     assert e.value.code == 2 and "E0" in capsys.readouterr().err
 
 
-def test_main_neo4j_down_exits_1(monkeypatch, capsys):
-    _patch_main(monkeypatch, down=True)
-    assert main([]) == 1 and capsys.readouterr().out.strip() == KG_DOWN
+@pytest.mark.parametrize("error", ["ServiceUnavailable", "AuthError"])
+def test_main_neo4j_down_exits_1(monkeypatch, capsys, error):
+    ran = []
+    _patch_main(monkeypatch, down=error, runner=lambda name: lambda env: ran.append(name))
+    assert main([]) == 1
+    out = capsys.readouterr()
+    assert out.out.splitlines() == [_down_message(error)] and out.err == ""
+    assert ran == []
+
+
+def test_main_model_failure_is_one_line_and_the_batch_goes_on(monkeypatch, tmp_path, capsys):
+    ran = []
+
+    def runner(name):
+        def run(env):
+            ran.append(name)
+            if name == "E2":
+                raise NoRoute("aucune route MRS → BCN")
+            return ExperimentResult(name, "x", {})
+
+        return run
+
+    _patch_main(monkeypatch, runner=runner)
+    assert main(["E2", "E3", "--out", str(tmp_path)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert ran == ["E2", "E3"]
+    assert lines[0] == "E2 : échec — aucune route MRS → BCN" and lines[1].startswith("E3 : ")
+    assert {p.name for p in tmp_path.iterdir()} == {"e3.md"}
 
 
 def test_main_empty_graph_exits_1(monkeypatch, capsys):

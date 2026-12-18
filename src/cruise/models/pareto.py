@@ -34,6 +34,7 @@ from cruise.models.m2_lp import (
 from cruise.models.routing import LegRoute, LegRouter, retime_route
 from cruise.models.schedule import CruisePlan
 from cruise.weather.sampling import GraphWeather
+from cruise.weather.snapshot import SnapshotError
 
 if TYPE_CHECKING:
     from cruise.models.m2 import M2Context
@@ -172,8 +173,8 @@ def comfort_front(
 ) -> list[ComfortPoint]:
     """Run `plan_at(h)` for each allowed maximum Hs, from the largest to the smallest.
 
-    A value with no M1 route or no feasible schedule yields a point with `plan=None` and a
-    French `failure`.
+    A value with no M1 route, no feasible schedule or weather outside the snapshot window
+    yields a point with `plan=None` and a French `failure`.
 
     Raises:
         ValueError: a value is not finite and > 0, or values repeat.
@@ -190,6 +191,8 @@ def comfort_front(
             points.append(ComfortPoint(float(h), None, f"aucune route M1 : {exc}"))
         except ScheduleInfeasible as exc:
             points.append(ComfortPoint(float(h), None, f"aucun horaire : {exc}"))
+        except SnapshotError as exc:
+            points.append(ComfortPoint(float(h), None, f"météo hors fenêtre : {exc}"))
     return points
 
 

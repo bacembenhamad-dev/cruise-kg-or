@@ -55,3 +55,37 @@ def test_e0_and_e2_run_shapes(calm_ctx, calm_plan):
     r2 = e2.run(env)
     assert set(r2.figures) == {"bracket_calm", "bracket_mistral_2025_03"}
     assert set(r2.tables["bracket"]["Scénario"]) == {"calm", "mistral_2025_03"}
+
+
+def _e2_env(plans):
+    from cruise.config import load_config
+    from tests.experiment_fakes import FakeEnv
+
+    cfg = load_config()
+    cfg["dag"] = {**cfg["dag"], "bracket_tangents": [3, 9], "bracket_steps_min": [30, 15]}
+    return FakeEnv(cfg, {}, plans)
+
+
+def test_e2_failed_scenario_is_a_note(calm_plan):
+    from cruise.experiments import e2
+    from cruise.models.dijkstra import NoRoute
+
+    env = _e2_env(
+        {("calm", 5.0): calm_plan, ("mistral_2025_03", 5.0): NoRoute("aucune route MRS → BCN")}
+    )
+    r = e2.run(env)
+    df = r.tables["bracket"]
+    assert set(df["Scénario"]) == {"calm"} and df["Encadrement vérifié"].all()
+    assert set(r.figures) == {"bracket_calm"}
+    assert any("mistral_2025_03" in n and "aucune route MRS → BCN" in n for n in r.notes)
+
+
+def test_e2_without_any_plan_gives_an_empty_table():
+    from cruise.experiments import e2
+    from cruise.weather.snapshot import SnapshotError
+
+    err = SnapshotError("hors fenêtre")
+    r = e2.run(_e2_env({("calm", 5.0): err, ("mistral_2025_03", 5.0): err}))
+    df = r.tables["bracket"]
+    assert df.empty and list(df.columns)[0] == "Scénario" and r.figures == {}
+    assert sum("hors fenêtre" in n for n in r.notes) == 2
