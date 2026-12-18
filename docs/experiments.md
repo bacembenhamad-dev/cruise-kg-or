@@ -1,6 +1,6 @@
 # Validation experiments E0–E6 (P10)
 
-The experiments of spec §9.1, run from one command. Every number below comes from this run's `outputs/experiments/e<N>.md` and CSV files or from its log; a number computed here from printed values is marked **[C]**. Tables are copied from `e<N>.md` (two decimals, an empty or NaN cell shows as "—") and keep their French headers.
+The experiments of spec §9.1, run from one command. Every measured number below comes from this run's `outputs/experiments/e<N>.md` and CSV files or from its log; a number computed here from printed values is marked **[C]**. Input values (sweep grids, H_max, the ±20 % perturbations, the spec's calibration constants) come from `conf/config.yaml`, the seed or the spec and keep their labels. Tables are copied from `e<N>.md` (two decimals; a NaN cell shows as "—") and keep their French headers.
 
 ## Run
 
@@ -25,7 +25,7 @@ One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one 
 
 **Outputs** (git-ignored): `outputs/experiments/e<N>.md`, one `e<N>_<table>.csv` per table, one `e<N>_<figure>.html` per figure (offline Plotly, the library inlined, about 4.8 MB each). The run log is `outputs/experiments_run.log`.
 
-**Labels and limits that hold for every experiment.** Labels follow the spec: **[F]** fact, **[H]** hypothesis or assumed value, **[C]** computed, **[NV]** not verified. The fuel model is calibrated without manufacturer data (spec §2.2: no public consumption figure **[NV]**; k **[C]** from the pod power, n = 3 **[H]**, P_h = 12 MW **[H]**, SFOC 0.21 t/MWh **[F]** from an analogue ship). `jul_2025` and `mistral_2025_03` are replays of 2025 weather fields on the 2026 timeline, not observations of this cruise. H_safe, H_comf and W_safe are assumed company policy **[H]**. M1 is a fixed point of static-weight Dijkstra passes, not a time-dependent optimum, and the M1 ↔ M2 decomposition gives no global optimum (spec §3, *pas d'optimum global garanti*). Every result below holds under these assumptions only.
+**Labels and limits that hold for every experiment.** Labels follow the spec: **[F]** fact, **[H]** hypothesis or assumed value, **[C]** computed, **[NV]** not verified. The fuel model is calibrated without manufacturer data (spec §2.2: no public consumption figure **[NV]**; k **[C]** from the pod power, n = 3 **[H]**, P_h = 12 MW **[H]**, SFOC 0.21 t/MWh **[F analogue]**, measured on another ship). `jul_2025` and `mistral_2025_03` are replays of 2025 weather fields on the 2026 timeline, not observations of this cruise. H_safe, H_comf and W_safe are assumed company policy **[H]**. M1 is a fixed point of static-weight Dijkstra passes, not a time-dependent optimum, and the M1 ↔ M2 decomposition gives no global optimum (spec §3, *pas d'optimum global garanti*). Every result below holds under these assumptions only.
 
 ## Summary
 

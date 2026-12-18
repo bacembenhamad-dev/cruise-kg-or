@@ -378,7 +378,7 @@ Measured on 2026-12-18 with the code of commit 82750d4 (branch `p10-experiments`
 | `make experiments EXP="E0 E2 E4"` (determinism) | 0 | 13 | 2.7 | | 2.5 | | 1.4 | | |
 | `make experiments EXP="--out outputs/experiments_check"` (second full run) | 0 | 97 | 3.7 | 5.3 | 0.2 | 11.1 | 1.5 | 7.2 | 62.6 |
 
-E2 takes 0.2 s in a full batch because it reuses the plans E1 built (plans are cached per scenario and H_max inside one batch) and 2.5 s alone. E6 dominates: nine perturbations, each a calm plan and an M3 storm recovery. The LP solve times printed by E1 were 0.03 s per scenario in the reference run and 0.02 to 0.06 s in the second run.
+E2 takes 0.2 s in a full batch because it reuses the plans E1 built (plans are cached per scenario and H_max inside one batch) and 2.5 s alone. E6 dominates: nine rows (the base and eight perturbations), each a calm plan and an M3 storm recovery. The LP solve times printed by E1 were 0.03 s per scenario in the reference run and 0.02 to 0.06 s in the second run.
 
 **Determinism.** After the subset run, `cmp` found the 10 CSV files of E0, E2 and E4 identical to the reference run's, and the files of E1, E3, E5 and E6 were not rewritten. The second full run gave all 20 CSV files and all 12 HTML files byte-identical to the reference run; its `e<N>.md` files differ only in the duration line and E1's LP solve times.
 
