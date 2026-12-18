@@ -131,10 +131,15 @@ def recover_run(
     situations: Sequence[str],
     step_min: float | None = None,
     w_eur_per_h: float | None = None,
+    compat: pd.DataFrame | None = None,
 ) -> RecoveryRun:
     """Detect situations on the published plan, then generate and evaluate the options of each
     requested one. Storm detection runs only when STORM_LEG is requested and may raise
-    SnapshotError. Never closes `driver`."""
+    SnapshotError. Never closes `driver`.
+
+    `compat` is a Q1 frame (`compatible_ports`) used for conflict detection, substitute
+    candidates and option compliance; None reads Q1 from the graph. Q1 is not called when a
+    frame is given (E5 passes an ablated one)."""
     from cruise.kg.queries import compatible_ports, itinerary_rules, situation_measures
 
     step_min = c.cfg["dag"]["step_min"] if step_min is None else step_min
@@ -159,7 +164,8 @@ def recover_run(
     imo, itin = c.cfg["ship"]["imo"], c.cfg["itinerary"]
     closed = list(closed)
     measures = situation_measures(driver)
-    compat = compatible_ports(driver, imo, c.cfg["ukc"]["min_m"])
+    if compat is None:
+        compat = compatible_ports(driver, imo, c.cfg["ukc"]["min_m"])
 
     found: list[Situation] = []
     if "STORM_LEG" in situations:

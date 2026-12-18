@@ -186,3 +186,50 @@ def test_recover_run_lets_snapshot_errors_through(monkeypatch, tmp_path):
 
     with pytest.raises(SnapshotError):
         recover_run(_ctx(), get_driver(), closed=[], situations=["STORM_LEG"])
+
+
+def _no_q1(monkeypatch):
+    def fail(*a, **k):
+        pytest.fail("Q1 called")
+
+    monkeypatch.setattr("cruise.kg.queries.compatible_ports", fail)
+
+
+def test_recover_run_uses_the_given_compat(monkeypatch, tmp_path):
+    from cruise.kg.driver import get_driver
+    from cruise.models import recover
+    from tests.constants import COMPAT_2026
+
+    _setup(monkeypatch, tmp_path)
+    compat = COMPAT_2026.copy()
+    seen, evaluated = [], []
+    _no_q1(monkeypatch)
+    monkeypatch.setattr(
+        recover, "substitute_candidates", lambda frame, *a, **k: seen.append(frame) or ["PMI"]
+    )
+
+    def evaluate(option, env, rules, frame, closed):
+        evaluated.append(frame)
+        return fake_result(option, INFEASIBLE)
+
+    monkeypatch.setattr(recover, "evaluate_option", evaluate)
+    recover_run(_ctx(), get_driver(), closed=["BCN"], situations=["PORT_CLOSED"], compat=compat)
+    assert seen and all(f is compat for f in seen)
+    assert evaluated and all(f is compat for f in evaluated)
+
+
+def test_recover_run_detects_conflicts_from_the_given_compat(monkeypatch, tmp_path):
+    from cruise.kg.driver import get_driver
+    from tests.constants import COMPAT_2026
+
+    _setup(monkeypatch, tmp_path)
+    _no_q1(monkeypatch)
+    clean = COMPAT_2026.assign(conflict=False)
+    run = recover_run(
+        _ctx(), get_driver(), closed=["BCN"], situations=["PORT_CLOSED"], compat=clean
+    )
+    assert [s.rule_id for s in run.found] == ["PORT_CLOSED"]
+    run = recover_run(
+        _ctx(), get_driver(), closed=["BCN"], situations=["PORT_CLOSED"], compat=COMPAT_2026
+    )
+    assert [s.rule_id for s in run.found] == ["PORT_CLOSED", "DRAFT_CONFLICT"]

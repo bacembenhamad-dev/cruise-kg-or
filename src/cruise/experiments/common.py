@@ -13,7 +13,7 @@ from cruise.kg import queries
 from cruise.models import m2
 from cruise.models.dijkstra import NoRoute
 from cruise.models.m2 import CruisePlan, M2Context
-from cruise.models.m2_lp import ScheduleInfeasible
+from cruise.models.m2_lp import ScheduleCost, ScheduleInfeasible, evaluate_schedule
 from cruise.weather.snapshot import SnapshotError
 
 # What a plan may raise: no route, no feasible schedule, weather outside the snapshot window.
@@ -130,6 +130,27 @@ def rebuild_context(
         ets=ets_by_leg(ets_df, c.legs),
         stays=call_economics(cm, berths, c.calls, settings.p_hotel_mw, settings.shore_power_ports),
     )
+
+
+def uniform_ets(c: M2Context, factor: float = 1.0) -> M2Context:
+    """`c` with every leg's ETS factor and every stay's `ets_factor` set to `factor`."""
+    return replace(
+        c,
+        ets=dict.fromkeys(c.ets, factor),
+        stays=[replace(s, ets_factor=factor) for s in c.stays],
+    )
+
+
+def true_cost(plan: CruisePlan, c_true: M2Context) -> ScheduleCost:
+    """`plan`'s schedule on its problem, with the ETS factors of `c_true`: each leg's from
+    `c_true.ets[leg.seq]`, each stay's from the `c_true.stays` entry of the same `seq`."""
+    phi = {s.seq: s.ets_factor for s in c_true.stays}
+    prob = replace(
+        plan.problem,
+        legs=tuple(replace(leg, ets_factor=c_true.ets[leg.seq]) for leg in plan.problem.legs),
+        stays=tuple(replace(s, ets_factor=phi[s.seq]) for s in plan.problem.stays),
+    )
+    return evaluate_schedule(prob, dep_h=plan.schedule.dep_h, arr_h=plan.schedule.arr_h)
 
 
 def _cell(v: object, digits: int) -> str:
