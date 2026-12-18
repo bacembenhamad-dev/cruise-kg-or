@@ -110,3 +110,24 @@ def pareto_figure(table: pd.DataFrame) -> go.Figure:
         template="plotly_white",
     )
     return fig
+
+
+def eua_figure(speeds: pd.DataFrame) -> go.Figure:
+    """E4: speed per leg against the EUA price; legs with φ < 1 are dashed, φ in the legend."""
+    fig = go.Figure()
+    for leg, g in speeds.groupby("Leg", sort=False):
+        phi = float(g["φ ETS"].iloc[0])
+        fig.add_scatter(
+            x=g["EUA (€/t)"],
+            y=g["Vitesse (kn)"],
+            mode="lines+markers",
+            name=f"{leg} (φ = {phi:g})",
+            line={"dash": "dash" if phi < 1.0 else "solid"},
+        )
+    fig.update_layout(
+        title="E4 — Vitesse par leg selon le prix de l'EUA (pointillés : φ < 1)",
+        xaxis={"title": "Prix de l'EUA (€/t)"},
+        yaxis={"title": "Vitesse (kn)"},
+        template="plotly_white",
+    )
+    return fig

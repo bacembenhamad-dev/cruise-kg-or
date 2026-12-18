@@ -7,6 +7,7 @@ from cruise.config import load_config
 from cruise.experiments.__main__ import KG_DOWN, KG_EMPTY, main
 from cruise.experiments.common import ExperimentEnv, ExperimentResult, md_table, safe, write_result
 from cruise.models.dijkstra import NoRoute
+from cruise.weather.snapshot import SnapshotError
 from tests.experiment_fakes import FakeEnv
 
 pytestmark = pytest.mark.unit
@@ -60,6 +61,20 @@ def test_write_result_writes_csv_html_and_md(tmp_path):
     assert {p.name for p in paths} == {"e9_t.csv", "e9_f.html", "e9.md"}
     md = (tmp_path / "e9.md").read_text(encoding="utf-8")
     assert md.startswith("# E9 — Essai") and "Durée : 1.2 s" in md and "Hypothèse : aucune." in md
+
+
+def test_write_result_notes_are_a_markdown_list(tmp_path):
+    res = ExperimentResult("E9", "Essai", {}, notes=("Hypothèse : a.", "Conclusion : b."))
+    write_result(res, tmp_path, elapsed_s=1.25)
+    lines = (tmp_path / "e9.md").read_text(encoding="utf-8").splitlines()
+    assert lines[2:6] == ["Durée : 1.2 s", "", "- Hypothèse : a.", "- Conclusion : b."]
+
+
+def test_safe_catches_a_snapshot_error():
+    def boom():
+        raise SnapshotError("hors fenêtre")
+
+    assert safe(boom) == (None, "hors fenêtre")
 
 
 def test_write_result_twice_is_identical(tmp_path):

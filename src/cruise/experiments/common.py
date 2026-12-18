@@ -1,7 +1,7 @@
 """Shared plumbing of the experiments: result container, cached model environment, writers."""
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -9,10 +9,15 @@ import pandas as pd
 import plotly.graph_objects as go
 from neo4j import Driver
 
+from cruise.kg import queries
 from cruise.models import m2
 from cruise.models.dijkstra import NoRoute
 from cruise.models.m2 import CruisePlan, M2Context
 from cruise.models.m2_lp import ScheduleInfeasible
+from cruise.weather.snapshot import SnapshotError
+
+# What a plan may raise: no route, no feasible schedule, weather outside the snapshot window.
+MODEL_FAILURES = (NoRoute, ScheduleInfeasible, SnapshotError)
 
 
 @dataclass(frozen=True)
@@ -70,7 +75,7 @@ class ExperimentEnv:
         if key not in self._plans:
             try:
                 self._plans[key] = m2.plan_with(self.context(scenario, key[1]), key[1])
-            except (NoRoute, ScheduleInfeasible) as exc:
+            except MODEL_FAILURES as exc:
                 self._plans[key] = exc
         out = self._plans[key]
         if isinstance(out, Exception):
@@ -79,11 +84,52 @@ class ExperimentEnv:
 
 
 def safe[T](fn: Callable[[], T]) -> tuple[T | None, str]:
-    """`(fn(), "")`, or `(None, message)` when the models find no route or no feasible schedule."""
+    """`(fn(), "")`, or `(None, message)` on a `MODEL_FAILURES` error: no route, no feasible
+    schedule, or weather outside the snapshot window."""
     try:
         return fn(), ""
-    except (NoRoute, ScheduleInfeasible) as exc:
+    except MODEL_FAILURES as exc:
         return None, str(exc)
+
+
+def rebuild_context(
+    c: M2Context,
+    driver: Driver,
+    *,
+    overrides: Mapping[str, float] | None = None,
+    year: int | None = None,
+) -> M2Context:
+    """`c` with parameters `overrides` applied and the cost model, settings, ETS factors and
+    stays rebuilt for `year` (default: the configured year) as `m2.m2_context` builds them.
+
+    Raises:
+        KeyError: when an override names an unknown parameter.
+    """
+    from cruise.data.fleet import load_ship
+    from cruise.models.arc_cost import cost_model
+    from cruise.models.economics import call_economics
+    from cruise.models.legs import ets_by_leg
+    from cruise.models.schedule import m2_settings
+
+    over = dict(overrides or {})
+    unknown = sorted(set(over) - set(c.params))
+    if unknown:
+        raise KeyError(f"unknown parameters: {unknown}")
+    params = {k: replace(p, value=over[k]) if k in over else p for k, p in c.params.items()}
+    itinerary = c.cfg["itinerary"]
+    year = itinerary["year"] if year is None else year
+    cm = cost_model(params, c.args.egcs)
+    settings = m2_settings(params, c.cfg, load_ship())
+    ets_df = queries.leg_ets_factors(driver, itinerary["id"], year)
+    berths = queries.berth_rules(driver, itinerary["id"], year)
+    return replace(
+        c,
+        params=params,
+        cm=cm,
+        settings=settings,
+        ets=ets_by_leg(ets_df, c.legs),
+        stays=call_economics(cm, berths, c.calls, settings.p_hotel_mw, settings.shore_power_ports),
+    )
 
 
 def _cell(v: object, digits: int) -> str:
@@ -123,7 +169,9 @@ def write_result(res: ExperimentResult, out_dir: Path, elapsed_s: float) -> list
         path = out_dir / f"{stem}_{key}.html"
         fig.write_html(path, include_plotlyjs=True, div_id=f"{stem}_{key}")
         paths.append(path)
-    lines = [f"# {res.name} — {res.title}", "", f"Durée : {elapsed_s:.1f} s", *res.notes]
+    lines = [f"# {res.name} — {res.title}", "", f"Durée : {elapsed_s:.1f} s"]
+    if res.notes:
+        lines += ["", *(f"- {n}" for n in res.notes)]
     for key, df in res.tables.items():
         lines += ["", f"## {key}", "", md_table(df)]
     md = out_dir / f"{stem}.md"
