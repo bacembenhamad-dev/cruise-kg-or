@@ -87,7 +87,9 @@ def safe[T](fn: Callable[[], T]) -> tuple[T | None, str]:
 
 
 def _cell(v: object, digits: int) -> str:
-    if v is None or (not isinstance(v, str) and pd.isna(v)):
+    if isinstance(v, list | tuple):
+        return ", ".join(_cell(x, digits) for x in v)
+    if v is None or (pd.api.types.is_scalar(v) and pd.isna(v)):
         return "—"
     if isinstance(v, float):
         return f"{v:.{digits}f}"
@@ -119,7 +121,7 @@ def write_result(res: ExperimentResult, out_dir: Path, elapsed_s: float) -> list
         paths.append(path)
     for key, fig in res.figures.items():
         path = out_dir / f"{stem}_{key}.html"
-        fig.write_html(path, include_plotlyjs="cdn")
+        fig.write_html(path, include_plotlyjs=True, div_id=f"{stem}_{key}")
         paths.append(path)
     lines = [f"# {res.name} — {res.title}", "", f"Durée : {elapsed_s:.1f} s", *res.notes]
     for key, df in res.tables.items():

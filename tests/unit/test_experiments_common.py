@@ -144,3 +144,25 @@ def test_main_neo4j_down_exits_1(monkeypatch, capsys):
 def test_main_empty_graph_exits_1(monkeypatch, capsys):
     _patch_main(monkeypatch, seeded=False)
     assert main([]) == 1 and capsys.readouterr().out.strip() == KG_EMPTY
+
+
+def test_md_table_renders_list_cells():
+    df = pd.DataFrame({"Ports": [["AJA", "GOA"], ("BCN",)]})
+    assert md_table(df).splitlines()[2:] == ["| AJA, GOA |", "| BCN |"]
+
+
+def test_write_result_html_is_offline_and_reproducible(tmp_path):
+    res = ExperimentResult("E9", "Essai", {}, {"f": go.Figure()})
+    write_result(res, tmp_path, 1.0)
+    first = (tmp_path / "e9_f.html").read_bytes()
+    assert b"<script src=" not in first and b"plotly.js v" in first
+    write_result(res, tmp_path, 1.0)
+    assert (tmp_path / "e9_f.html").read_bytes() == first
+
+
+def test_main_leaves_other_experiments_files_alone(monkeypatch, tmp_path):
+    for n in ("e2_x.csv", "e2.md", "e10_x.csv"):
+        (tmp_path / n).write_text("keep")
+    _patch_main(monkeypatch, runner=lambda name: lambda env: ExperimentResult(name, "x", {}))
+    assert main(["E3", "--out", str(tmp_path)]) == 0
+    assert {"e2_x.csv", "e2.md", "e10_x.csv", "e3.md"} == {p.name for p in tmp_path.iterdir()}

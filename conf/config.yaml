@@ -76,11 +76,11 @@ pareto:
 experiments:
   scenarios: [calm, jul_2025, mistral_2025_03]
   storm_scenario: mistral_2025_03
-  storm_h_max_m: 4.0
-  h_max_sweep_m: [5.0, 4.5, 4.2, 4.0, 3.8, 3.5]
+  storm_h_max_m: 4.0   # sensitivity value of E3 [H] assumed, not a company limit
+  h_max_sweep_m: [5.0, 4.5, 4.2, 4.0, 3.8, 3.5]   # H_max grid of the sweeps [H] assumed
   eua_sweep_eur: [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150]
   phase_in_years: [2024, 2026]
-  perturbation: 0.2
+  perturbation: 0.2   # relative size of the E6 perturbations [H] assumed
   perturbed: [k_prop, sfoc_t_per_mwh, p_hotel_mw]
   n_exp_values: [2.4, 3.5]
   closures: [BCN, LGO, PMO, NAP, LIV]
