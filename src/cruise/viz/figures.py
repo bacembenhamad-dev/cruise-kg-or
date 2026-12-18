@@ -64,3 +64,49 @@ def bracket_figure(df: pd.DataFrame, scenario: str) -> go.Figure:
         template="plotly_white",
     )
     return fig
+
+
+def speeds_figure(legs: pd.DataFrame, scenario: str) -> go.Figure:
+    """E1: published vs M2 speed per leg, one scenario's `legs` rows."""
+    fig = go.Figure()
+    for name, col, colour in (
+        ("Publié", "Vitesse publiée (kn)", COLOURS["other"]),
+        ("M2", "Vitesse M2 (kn)", COLOURS["leg"]),
+    ):
+        fig.add_bar(x=legs["Leg"], y=legs[col], name=name, marker_color=colour)
+    fig.update_layout(
+        title=f"E1 — Vitesse par leg, publiée contre M2 ({scenario})",
+        xaxis={"title": "Leg"},
+        yaxis={"title": "Vitesse (kn)"},
+        barmode="group",
+        template="plotly_white",
+    )
+    return fig
+
+
+def pareto_figure(table: pd.DataFrame) -> go.Figure:
+    """E1: total cost against hours ashore; each point carries its dual slope (€/h)."""
+    slope = table["Pente duale (€/h)"]
+    labels = [f"{s:.1f} €/h" for s in slope]
+    fig = go.Figure()
+    fig.add_scatter(
+        x=table["Heures à terre"],
+        y=table["Coût total (€)"],
+        mode="lines+markers+text",
+        text=labels,
+        textposition="top center",
+        customdata=slope,
+        hovertemplate=(
+            "Heures à terre : %{x:.2f} h<br>Coût total : %{y:.0f} €"
+            "<br>Pente duale : %{customdata:.2f} €/h<extra></extra>"
+        ),
+        line={"color": COLOURS["pl"]},
+        name="Front de Pareto",
+    )
+    fig.update_layout(
+        title="E1 — Front de Pareto coût / heures à terre (pente duale en €/h)",
+        xaxis={"title": "Heures à terre"},
+        yaxis={"title": "Coût total (€)"},
+        template="plotly_white",
+    )
+    return fig
