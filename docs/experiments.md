@@ -4,24 +4,24 @@ The experiments of spec §9.1, run from one command. Every measured number below
 
 ## Run
 
-- **Date:** 2026-12-18, 15:03:41 to 15:05:28 (+01:00).
-- **Code:** commit `82750d4` (branch `p10-experiments`). Neo4j already seeded (no `make seed`); the experiments read the graph and write nothing to it. Hybrid scrubber; sweep values from the `experiments:` block of `conf/config.yaml`.
+- **Date:** 2026-12-18, 17:47:25 to 17:48:56 (+01:00).
+- **Code:** commit `98c32d0` (branch `p10-experiments`, after the final-review fixes). Neo4j already seeded (no `make seed`); the experiments read the graph and write nothing to it. Hybrid scrubber; sweep values from the `experiments:` block of `conf/config.yaml`.
 - **Command:** `make up`, then `make experiments 2>&1 | tee outputs/experiments_run.log`. Exit 0.
-- **Total time:** 107 s wall for the `make` call (taken with `date` around it, container start included). The per-experiment lines sum to 99.4 s **[C]**.
+- **Total time:** 91 s wall for the `make` call (taken with `date` around it, container start included). The per-experiment lines sum to 84.6 s **[C]**.
 
 | Experiment | Time (s) |
 |---|---|
-| E0 | 3.4 |
-| E1 | 6.1 |
+| E0 | 2.7 |
+| E1 | 4.8 |
 | E2 | 0.2 |
-| E3 | 13.8 |
-| E4 | 1.5 |
-| E5 | 7.5 |
-| E6 | 66.9 |
+| E3 | 10.2 |
+| E4 | 1.4 |
+| E5 | 6.9 |
+| E6 | 58.4 |
 
-One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one batch, so an experiment that reuses an earlier plan is faster: E2 took 0.2 s here and 2.5 s in the subset run below, where it built the Mistral plan itself.
+One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one batch, so an experiment that reuses an earlier plan is faster: E2 took 0.2 s here because E1 had already built both of its plans; run alone it builds the Mistral plan itself (2.5 s in the subset run below).
 
-**Determinism.** The 20 CSV files were copied aside, then `make experiments EXP="E0 E2 E4"` (exit 0; E0 2.7 s, E2 2.5 s, E4 1.4 s) rewrote only the files of E0, E2 and E4, and `cmp` found all 10 of them identical. A second full batch into another folder (`make experiments EXP="--out outputs/experiments_check"`, exit 0, 97 s wall) gave all 20 CSV files and all 12 HTML figures byte-identical to the first run; the `e<N>.md` files differ only in their `Durée` line and, for E1, in the LP solve times. Since the subset run, `e0.md`, `e2.md` and `e4.md` in `outputs/experiments/` carry that run's durations; their tables are unchanged.
+**Determinism.** Before this run, the outputs of the previous batch (commit `82750d4`) were copied to `outputs/experiments_before_fix/`. `cmp` finds 18 of the 20 CSV files identical, among them all 14 of E0, E2, E3, E4 and E6 (for those the fixes change failure handling only), and all 12 HTML figures identical. The two that differ change on purpose: `e1_published_safety.csv` (now three scenarios) and `e5_summary.csv` (the zones `Détail`). Earlier checks, on commit `82750d4`: the 20 CSV files were copied aside, then `make experiments EXP="E0 E2 E4"` (exit 0; E0 2.7 s, E2 2.5 s, E4 1.4 s in `outputs/experiments_determinism.log`) rewrote only the files of E0, E2 and E4, and `cmp` found all 10 identical; a second full batch into another folder (`make experiments EXP="--out outputs/experiments_check"`, exit 0, 97 s wall) gave all 20 CSV files and all 12 HTML figures byte-identical to the first run, its `e<N>.md` files differing only in their `Durée` line and E1's LP solve times.
 
 **Outputs** (git-ignored): `outputs/experiments/e<N>.md`, one `e<N>_<table>.csv` per table, one `e<N>_<figure>.html` per figure (offline Plotly, the library inlined, about 4.8 MB each). The run log is `outputs/experiments_run.log`.
 
@@ -32,11 +32,11 @@ One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one 
 | Exp. | Spec hypothesis | This run |
 |---|---|---|
 | E0 | met | the six legs inside ±8 % of Pub. 151; calm fuel within 0.28 % of §2.2 |
-| E1 | **partly met** | time is redistributed between legs, but the gain is −0.92 % (calm), below the 1–3.5 % of the literature |
+| E1 | **partly met** | time is redistributed between legs, but the gain is −0.92 % (calm), below the 1–3.5 % of the literature; the published plans stay within the limits at their published hours in all three scenarios |
 | E2 | met | PL ≤ OPT ≤ DAG on all 22 rows; the gaps shrink as J grows and Δ falls (not at every DAG step) |
 | E3 | met in this scenario | arcs pruned, departure delays and M3 measures found; no feasible option or sweep point exceeds its Hs cap |
 | E4 | **partly met** | carbon cost rises with the EUA price; one of the two 50 % legs speeds up, the other does not move |
-| E5 | met | an incompatible substitute, a misestimated ETS cost and missed alerts, one per ablation |
+| E5 | met | an incompatible substitute (BCN closure only, 1 of 5), a misestimated ETS cost and 9 missed zone alerts, of which 3 are the no-go crossings and 6 are crossings the full-context plan also makes |
 | E6 | met for one decision | the M3 storm ranking is identical under all 8 perturbations (Kendall τ = 1.00) |
 
 ## E0 — Calibration
@@ -80,7 +80,7 @@ Table `fuel` (`e0_fuel.csv`):
 ## E1 — Published vs optimised
 
 - **Conditions (spec):** « horaires publiés, vitesse constante par leg ». **Parameter changed:** « fenêtres ±1 h, M2 ».
-- **What runs:** on `calm`, `jul_2025` and `mistral_2025_03` at H_max = H_safe = 5 m **[H]**, the published plan (published hours, constant speed per leg, on the first-pass M1 routes) against the M2 plan (the M1 ↔ M2 fixed point, LP schedule inside the published windows ±1 h). On `calm` also: the published routes re-flown at their published hours, and the ε-constraint front with its dual slope.
+- **What runs:** on `calm`, `jul_2025` and `mistral_2025_03` at H_max = H_safe = 5 m **[H]**, the published plan (published hours, constant speed per leg, on the first-pass M1 routes) against the M2 plan (the M1 ↔ M2 fixed point, LP schedule inside the published windows ±1 h). In each scenario, the published routes re-flown at their published departure hours and speeds against the limits (Hs ≤ 5 m, wind ≤ 45 kn **[H]**). On `calm` also: the ε-constraint front with its dual slope.
 - **Hypothesis (spec §9.1, to test):** « gain modeste (littérature : 1–3,5 %) ; redistribution du temps entre legs ».
 
 Table `totals` (`e1_totals.csv`):
@@ -127,6 +127,18 @@ Table `published_safety` (`e1_published_safety.csv`):
 | calm | PMO → NAP | 95.00 | 0.00 | True |
 | calm | NAP → LIV | 117.50 | 0.00 | True |
 | calm | LIV → MRS | 144.00 | 0.00 | True |
+| jul_2025 | MRS → BCN | 0.00 | 0.88 | True |
+| jul_2025 | BCN → LGO | 23.00 | 1.22 | True |
+| jul_2025 | LGO → PMO | 72.00 | 0.62 | True |
+| jul_2025 | PMO → NAP | 95.00 | 0.40 | True |
+| jul_2025 | NAP → LIV | 117.50 | 0.96 | True |
+| jul_2025 | LIV → MRS | 144.00 | 1.98 | True |
+| mistral_2025_03 | MRS → BCN | 0.00 | 4.28 | True |
+| mistral_2025_03 | BCN → LGO | 23.00 | 3.98 | True |
+| mistral_2025_03 | LGO → PMO | 72.00 | 2.80 | True |
+| mistral_2025_03 | PMO → NAP | 95.00 | 1.02 | True |
+| mistral_2025_03 | NAP → LIV | 117.50 | 0.28 | True |
+| mistral_2025_03 | LIV → MRS | 144.00 | 0.98 | True |
 
 Table `pareto_calm` (`e1_pareto_calm.csv`):
 
@@ -147,14 +159,15 @@ Table `pareto_calm` (`e1_pareto_calm.csv`):
 **Result: partly met.**
 - **The gain is below the literature range.** M2 lowers the total cost by 0.92 % on `calm` (613141.24 → 607529.43 €), 0.89 % on `jul_2025` and 0.89 % on `mistral_2025_03`. "Gain modeste" holds, but the size is under the 1–3.5 % the spec quotes from the literature: that part of the hypothesis is not met. Fuel falls from 632.49 to 627.09 t and CO₂ from 1969.56 to 1952.76 t on `calm`.
 - **Time is redistributed between legs, as expected.** Hours ashore stay at 49.00 and M2 moves sea time: on `calm`, MRS → BCN 13.00 → 14.00 h, BCN → LGO 39.00 → 37.00 h, NAP → LIV 16.50 → 18.38 h, LIV → MRS 16.80 → 15.92 h. The fast published NAP → LIV leg (17.38 kn) drops to 15.60 kn, the speed M2 also gives LIV → MRS. The three scenarios redistribute in the same way.
-- **LP solve time:** 0.03 s per scenario (notes of `e1.md`), under the spec §9.2 target of 2 s.
+- **The published plans are within the limits at their published hours, in all three scenarios.** Each published route re-flown at its published departure hour and speed is `Dans les limites` on all 18 legs, so the totals `Statut` stays `ok` (no « publié hors limites ») and the three published costs are costs of plans inside the limits. The highest Hs met is 4.28 m on the Mistral MRS → BCN leg (3.98 m on BCN → LGO), 1.98 m on `jul_2025` (LIV → MRS) and 0.00 m on `calm`.
+- **LP solve time:** 0.02 s per scenario (notes of `e1.md`), under the spec §9.2 target of 2 s.
 - **Pareto front (`calm`):** from 49 to 59 h ashore the total cost rises from 607529.43 to 665172.50 € and the dual slope from 3180.39 to 10955.10 €/h. The dual agrees with the finite differences, e.g. at 54 h 5430.18 €/h against +δ 5430.30 and −δ 5430.16. At 49 h the −δ difference is 0.00 (49 h is the base plan's own hours ashore, so lowering ε frees nothing); at 59 h +δ is "—" (no feasible plan beyond).
 
 **Conclusion légitime (spec):** « gain **sous les hypothèses du modèle** ».
 
 **What E1 does not show.**
 - The size of the gain depends on the uncalibrated fuel model: under the E6 perturbations it ranges from −0.60 % to −1.15 %.
-- The published-hour safety check (closing the P5 follow-up) runs on `calm` only, where Hs is 0 everywhere, so it is true by construction. The `jul_2025` and `mistral_2025_03` published baselines are costed but not re-checked at their published hours; their published cost is not shown to be safe (P10 follow-ups).
+- The published Mistral plan is within the limits because H_safe is 5 m **[H]**: its MRS → BCN leg meets 4.28 m, above the 4.2 and 4.0 m values of the E3 sweep **[H]**, so under either of those caps that leg would be out of the limits. On `calm` (Hs 0 everywhere) the check cannot fail. The table prints Hs only; `Dans les limites` also checks the wind, whose maximum is not printed.
 - Hours ashore are equal on both sides because an hour ashore is worth 0 € in the objective (seed `shore_value_eur_per_h` **[H]**); the front is the only place where time ashore is traded against cost.
 
 **Figures:** `e1_pareto_calm.html` (**poster: Pareto with the dual slope**), `e1_speeds_calm.html`, `e1_speeds_jul_2025.html`, `e1_speeds_mistral_2025_03.html` (speed per leg, published vs M2).
@@ -394,7 +407,7 @@ Table `summary` (`e5_summary.csv`):
 |---|---|---|---|---|---|
 | Filtre portuaire | Compatibilité port ↔ navire (Q1) | 1 | — | 1 | substituts incompatibles : BCN → VFR |
 | φ ETS uniforme | Facteur ETS par leg (φ = 1) | 0 | 37057.14 | 0 | regret : 10.74 € |
-| Zones | Zones d'exclusion et rejet ouvert | 3 | -8133.67 | 9 | legs en zone interdite : 3 (LGO → PMO), 4 (PMO → NAP), 5 (NAP → LIV) |
+| Zones | Zones d'exclusion et rejet ouvert | 3 | -8133.67 | 9 | legs en zone interdite : 3 (LGO → PMO), 4 (PMO → NAP), 5 (NAP → LIV) ; passages sans zones : FR_3NM × 2, IT_MPA × 3, NWMED_PSSA × 4 ; passages du plan complet : FR_3NM × 2, NWMED_PSSA × 4 ; communs aux deux : 6 |
 
 Table `ports` (`e5_ports.csv`):
 
@@ -407,13 +420,14 @@ Table `ports` (`e5_ports.csv`):
 | LIV | SPE, GOA, AJA | SPE, PRF, GOA | 1 | SPE | False |
 
 **Result: met, one effect per ablation.**
-- **Port filter.** Without Q1, closing BCN makes M3 choose VFR, a port Q1 marks incompatible (1 violation). For BCN, 2 of the 3 unfiltered candidates are incompatible (CEQ, VFR); NAP and LIV have 1 each, but the choice there is not an incompatible port. The La Goulette draft conflict goes undetected (1 missed alert).
+- **Port filter.** Without Q1, closing BCN makes M3 choose VFR, a port Q1 marks incompatible (1 violation). This happens for the BCN closure only: for the other 4 of the 5 closures the unfiltered choice is not an incompatible port. For BCN, 2 of the 3 unfiltered candidates are incompatible (CEQ, VFR); NAP and LIV have 1 each, but the choice there is not an incompatible port. The La Goulette draft conflict goes undetected (1 missed alert).
 - **Uniform φ.** The ablated plan's ETS cost is 37057.14 € above its ETS cost re-evaluated with the true φ, so the cost is misestimated; but the plan it picks costs only 10.74 € more than the full-context plan in reality (regret). The error is in the estimate, hardly in the decision.
-- **Zones.** Without zones, 3 legs cross a no-go zone (LGO → PMO, PMO → NAP, NAP → LIV), the plan looks 8133.67 € cheaper than the full-context plan, and 9 crossings of regulatory zones other than the ECA go unreported.
+- **Zones.** Without zones, 3 legs cross a no-go zone (LGO → PMO, PMO → NAP, NAP → LIV) and the plan looks 8133.67 € cheaper than the full-context plan.
+- **What the 9 missed alerts are.** « Alertes manquées » counts the (leg, zone) crossings of the ablated plan in the regulatory zones other than the ECA: alerts the full context raises and the ablated system, which no longer knows the zones, cannot. By zone (`Détail`) they are IT_MPA × 3, FR_3NM × 2 and NWMED_PSSA × 4. The 3 IT_MPA crossings are the no-go crossings (IT_MPA is the no-go zone), so they are also the 3 `Violations`. The full-context plan itself crosses FR_3NM × 2 and NWMED_PSSA × 4, and 6 (leg, zone) pairs are common to the two plans: all of the full plan's 6 crossings **[C]**. So 6 of the 9 are crossings the full-context plan makes too, which the ablation does not cause; the ablated routing adds only 9 − 6 = 3 crossings **[C]**, the IT_MPA ones already counted as violations.
 
 **Conclusion légitime (spec):** « valeur du **contexte** (pas du SGBD) ».
 
-**What E5 does not show.** It measures the context, not the database: the same rules could come from tables (spec §5.3). The closures are scenario inputs **[H]**, and only `calm` runs. At NAP, "—" means the choice made without the filter substitutes no port, or no option was feasible; the table does not say which option was chosen. "Alertes manquées" for zones counts (leg, zone) crossings, not distinct zones, and the table does not name the zones.
+**What E5 does not show.** It measures the context, not the database: the same rules could come from tables (spec §5.3). The closures are scenario inputs **[H]**, and only `calm` runs. At NAP, "—" means the choice made without the filter substitutes no port, or no option was feasible; the table does not say which option was chosen. "Alertes manquées" for zones counts (leg, zone) crossings, not distinct zones, and it is not net of the crossings the full-context plan also makes (6 of the 9 here); a baseline-subtracted count is a P11 follow-up.
 
 **Figure:** `e5_routes_zones.html` (**poster: the ablation**; routes with the full context and without zones; the no-go zone itself is not drawn).
 
@@ -456,11 +470,12 @@ The spec (§12) names four result figures for the poster:
 | Encadrement PL/DAG | `e2_bracket_calm.html` (Mistral: `e2_bracket_mistral_2025_03.html`) |
 | Ablation | `e5_routes_zones.html` |
 
-The figures are HTML for now. Static PNG export comes with the poster (P11); it needs kaleido and a Chromium in the image, a download that has not been approved. The browser check of three figures (rendering offline, French axis titles) is a separate step, not recorded here.
+The figures are HTML for now. Static PNG export comes with the poster (P11); it needs kaleido and a Chromium in the image, a download that has not been approved.
+
+**Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map has no title and draws no zone polygon (both in the P10 follow-ups). This run's 12 HTML files are byte-identical to the previous batch's (`cmp`, see Run), so the check holds for them.
 
 ## Deviations from the spec table
 
-- E1: the published baseline is re-checked at its published hours on `calm` only.
 - E4: hybrid scrubber only (the 2024 `open_loop` run waits for the Q9 fix).
 - E6: n takes the values {2.4, 3.5} of spec §8 instead of ±20 %, with k recalibrated **[C]**.
 - E5: the port filter is ablated inside M3 on closures chosen as scenario inputs **[H]**; no closure data exists.
