@@ -1,6 +1,6 @@
 # cruise-kg-or
 
-Decision support for the navigation of one cruise ship. A Neo4j knowledge graph of the ship, its ports, the regulations and the weather feeds operations-research models: weather routing by shortest path, schedule and speed by linear programming with duality and by a time-graph shortest path, ε-constraint Pareto fronts, and schedule recovery.
+Decision support for the navigation of one cruise ship. A Neo4j knowledge graph of the ship, its ports and the regulations, together with frozen weather data, feeds operations-research models: weather routing by shortest path, schedule and speed by linear programming with duality and by a time-graph shortest path, ε-constraint Pareto fronts, and schedule recovery.
 It runs on one real itinerary, the 7-night Western Mediterranean cruise of MSC Meraviglia from Marseille on 2026-07-20, and is shown in a French Streamlit dashboard, seven validation experiments and an A0 poster.
 Everything runs in Docker. ESSAI (2nd year) *Recherche opérationnelle* project by Bacem Ben Hamad, due 2026-12-30, also a portfolio piece.
 
@@ -14,7 +14,7 @@ A cruise ship is sold on a fixed commercial itinerary: the order of the calls an
 - at what **hour** to arrive and leave inside the port slots, and therefore at what **speed** to sail each leg;
 - and, when something goes wrong (a storm, a closed port, a data conflict), which **recovery measure** to apply: delay, shorten, skip or substitute a call.
 
-These decisions trade cost (fuel plus EU ETS carbon), safety (hard constraints), comfort and time ashore. Since 2025 the Mediterranean is a SOx emission control area and shipping is inside the EU ETS (100 % of 2026 emissions are surrendered), so the marginal cost of a knot has changed.
+These decisions trade cost (fuel plus EU ETS carbon), safety (hard constraints), comfort and time ashore. Shipping has been inside the EU ETS since 2024 (100 % of 2026 emissions are surrendered) and the Mediterranean has been a SOx emission control area since 1 May 2025, so the marginal cost of a knot has changed.
 
 ## Research question
 
@@ -52,7 +52,7 @@ Formulations, parameters and the differences from the design spec are in [`docs/
 | M0 | Ch8 | Floyd-Warshall on the published distances: triangle-inequality alerts | `src/cruise/models/floyd.py` | [M0](docs/model.md#m0-floyd-warshall) |
 | M1 | Ch7 | Moore-Dijkstra on a sea graph, arcs pruned by Hs, wind and no-go zones, weights at the estimated passage hours | `src/cruise/models/dijkstra.py`, `routing.py` | [M1](docs/model.md#m1-moore-dijkstra-weather-routing) |
 | M2-PL | Ch1–Ch6 | Schedule and speeds as an LP: 12 tangents of the convex fuel curve plus refinement, HiGHS, dual prices; a hand tableau simplex checks it | `src/cruise/models/m2_lp.py`, `simplex.py` | [M2-PL](docs/model.md#m2-pl-schedule-linear-program) |
-| M2-DAG | Ch7, Ch8 | Shortest path by ranks on a (call, hour) graph, Δ = 15 min, negative stay arcs, Bellman-Ford as a check | `src/cruise/models/m2_dag.py`, `ranks.py` | [M2-DAG](docs/model.md#m2-dag-time-graph-shortest-path) |
+| M2-DAG | Ch7, Ch8 | Shortest path by ranks on a (call, hour) graph, Δ = 15 min, stay arcs that turn negative when an hour ashore is valued above the berth cost, Bellman-Ford as a check | `src/cruise/models/m2_dag.py`, `ranks.py` | [M2-DAG](docs/model.md#m2-dag-time-graph-shortest-path) |
 | ε-constraint | Ch5 | Cost against hours ashore, one LP per ε; the dual is the slope of the Pareto front | `src/cruise/models/pareto.py` | [ε-constraint](docs/model.md#epsilon-constraint-pareto-front) |
 | M3 | Ch1 | Exact enumeration of recovery options built from the graph's measures, evaluated by M1 and M2-DAG, lexicographic choice | `src/cruise/models/recovery.py`, `recover.py` | [M3](docs/model.md#m3-recovery) |
 

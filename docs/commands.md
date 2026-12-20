@@ -2,7 +2,7 @@
 
 Every command runs in Docker through `make`; only Docker Desktop and GNU make are needed on the host (`make poster-pdf` also uses the host's Microsoft Edge). The table lists every target. The per-phase notes below it are the reference for each model's options and the values it measured at the time; the README links here and keeps only the overview.
 
-Set `NEO4J_PASSWORD` in `.env` first, then `make build`, `make up` and `make seed`. `make poster` needs neither Neo4j nor the seed, only the output files of `make experiments`.
+Set `NEO4J_PASSWORD` in `.env` first, then `make build`, `make up` and `make seed`. `make poster` needs neither Neo4j nor `make seed`, only the output files of `make experiments`.
 
 ## Make targets
 

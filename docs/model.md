@@ -114,12 +114,12 @@ $$\min\ \sum_{k=1}^{m} \Bigl[c^{prop}_k\,y_k + c^{hotel}_k\,h\,t_k\Bigr] + \sum_
 **Constraints** (row names are those of the code, `m2_lp._lp`):
 
 $$\begin{aligned}
-D_0 &= T_0, \qquad A_m = T_{end} && \text{rows } \texttt{dep\_0},\ \texttt{t\_end}\\
-A_k &= D_{k-1} + t_k && \texttt{leg\_k}\\
-d_k / v^{max} &\le t_k \le d_k / v^{min} && \texttt{vmax\_k},\ \texttt{vmin\_k}\\
-a_i^- &\le A_i \le a_i^+,\qquad b_i^- \le D_i \le b_i^+ && \texttt{arr\_lo/hi\_i},\ \texttt{dep\_lo/hi\_i}\\
-D_i - A_i &\ge s_i^{min} && \texttt{stay\_i}\\
-y_k &\ge f_k(\tau_{k,j}) + f_k'(\tau_{k,j})(t_k - \tau_{k,j}) && \texttt{tan\_k\_j}
+D_0 &= T_0, \qquad A_m = T_{end} && \text{rows } \texttt{dep_0},\ \texttt{t_end}\\
+A_k &= D_{k-1} + t_k && \texttt{leg_k}\\
+d_k / v^{max} &\le t_k \le d_k / v^{min} && \texttt{vmax_k},\ \texttt{vmin_k}\\
+a_i^- &\le A_i \le a_i^+,\qquad b_i^- \le D_i \le b_i^+ && \texttt{arr_lo/hi_i},\ \texttt{dep_lo/hi_i}\\
+D_i - A_i &\ge s_i^{min} && \texttt{stay_i}\\
+y_k &\ge f_k(\tau_{k,j}) + f_k'(\tau_{k,j})(t_k - \tau_{k,j}) && \texttt{tan_k_j}
 \end{aligned}$$
 
 The windows are the published hours $\pm 1$ h **[H]** and $s_i^{min}$ is the published stay. With $m = 6$ there are 8 equality rows and 109 inequality rows before refinement **[C]** (72 tangents, 12 speed bounds, 20 window rows, 5 minimum stays).
@@ -132,7 +132,11 @@ The windows are the published hours $\pm 1$ h **[H]** and $s_i^{min}$ is the pub
 - the dual of `t_end` is the saving of one more cruise hour;
 - `active_duals` lists every binding window or speed row with the saving per hour of relaxing it. A binding row can carry a zero dual at a degenerate vertex and still cost money when tightened, so rows are chosen by slack, not by the size of the dual.
 
-By the KKT conditions the marginal cost of time equalises across unconstrained legs, $(p_k + C_f P_{EUA}\varphi_k)(n-1)\,\mathrm{SFOC}\,k\,v_k^{\,n} = \lambda$, so legs with a lower carbon share should sail faster **[C]**; experiment E4 tests it.
+By the KKT conditions the marginal cost of time equalises across the legs whose speed and window rows are not binding. Moving an hour between two legs changes the cost by $c^{hotel}_k\,h - c^{prop}_k\,(n-1)\,\mathrm{SFOC}\,k\,\bar\rho_k\,v_k^{\,n}$ for leg $k$ (the derivative of $f_k$ is $-(n-1)\,\mathrm{SFOC}\,k\,\bar\rho_k\,v_k^{\,n}$, with $\bar\rho_k = \sum_u \rho_u d_u / d_k$ the length-weighted sea-state factor of the route). So at the optimum
+
+$$c^{prop}_k\,(n-1)\,\mathrm{SFOC}\,k\,\bar\rho_k\,v_k^{\,n}\ -\ c^{hotel}_k\,h \ =\ \lambda \quad\text{on every such leg,}$$
+
+where $c^{prop}_k$ and $c^{hotel}_k$ are the € per tonne of the leg's fuel mixes (both equal $p + C_f P_{EUA}\varphi_k$ when no open-loop-ban zone changes the mix). The hotel term does not drop out, because $c$ depends on $\varphi_k$; spec §4 writes the condition without it. Since the propulsion term $(n-1)\,\mathrm{SFOC}\,k\,\bar\rho_k\,v_k^{\,n}$ (about 3.8 t/h at 14 kn with $\bar\rho_k = 1$ **[C]**) exceeds $h = 2.52$ t/h, the bracket is positive and a lower $\varphi_k$ still needs a higher $v_k$ to reach the same $\lambda$: legs with a lower carbon share (50 % ETS) should sail faster **[C]**. Experiment E4 tests it.
 
 **Geometric reading (Ch2).** Fix the departure from call $i-1$ and the arrival at call $i+1$ at the optimum and let the two sailing times $x = t_i$ and $y = t_{i+1}$ vary, with $A_i = D_{i-1} + x$ and $D_i = A_{i+1} - y$. The speed bounds, the windows of call $i$ and its minimum stay are half-planes in $(x, y)$, and their intersection is a convex polygon. `lp_slice.py` computes it, and E2 writes it as `e2_lp2d`. Around La Goulette on the calm plan (`experiments.lp_slice_call: LGO`) the polygon is a **triangle**, and the M2 optimum, $(37.00, 14.14)$ h at 607529.43 €, is one of its vertices; the other two are $(37.00, 12.14)$ at 615732.35 € and $(39.00, 12.14)$ at 611363.13 € (`docs/experiments.md`, E2). The contours of the figure are the exact total cost, not the LP's tangents, so the picture shows the cost the KPIs report; the optimum sits at a vertex, as the LP's geometry predicts.
 
@@ -147,9 +151,9 @@ By the KKT conditions the marginal cost of time equalises across unconstrained l
 **Graph.** For each intermediate call, nodes $(i, \mathrm{arr}, \tau)$ and $(i, \mathrm{dep}, \tau)$ for $\tau$ on the grid of the call's window with step $\Delta = 15$ min, both window ends kept. The departure from Marseille and the final arrival are single nodes. The windows are the same as the LP's.
 
 - **Sail arc** $(i-1, \mathrm{dep}, \tau) \to (i, \mathrm{arr}, \tau')$ when $d_k / (\tau' - \tau) \in [v^{min}, v^{max}]$. Its cost is the exact fuel, hotel and ETS cost of leg $k$ flown in $\tau' - \tau$ hours.
-- **Stay arc** $(i, \mathrm{arr}, \tau) \to (i, \mathrm{dep}, \tau'')$ when $\tau'' - \tau \ge s_i^{min}$. Its cost is the berth cost of the stay, minus $w_i\,(\tau'' - \tau)$, plus the stay tax.
+- **Stay arc** $(i, \mathrm{arr}, \tau) \to (i, \mathrm{dep}, \tau'')$ when $\tau'' - \tau \ge s_i^{min}$. Its cost is the berth fuel and ETS cost of the stay, minus $w_i\,(\tau'' - \tau)$, plus the stay tax.
 
-**Properties.** Time increases along every arc, so the graph has **no circuit**. The stay arcs become **negative** when $w_i$ exceeds the berth cost per hour, so Moore-Dijkstra does not apply; the **rank algorithm** of the course (Ch7: peel the nodes layer by layer, relax in rank order) is exact in $O(|X| + |U|)$. **Bellman-Ford**, as the dynamic programme $\mathrm{OPT}(i, v)$ (Ch8), checks the result and would detect an absorbing circuit; ranks and Bellman-Ford agree on every run (`dag_check.py`). On the calm scenario at $\Delta = 15$ min the graph has 92 nodes and 567 arcs (`docs/commands.md`, M2-DAG (P7)).
+**Properties.** Time increases along every arc, so the graph has **no circuit**. At the default $w_i = 0$ no arc is negative. The stay arcs become **negative** when an hour ashore is valued above the berth cost per hour ($w_i > 0$ large enough; with `--w 5000` **[H]**, 190 of the 567 arcs on `calm`, `docs/data-quality.md`), and then Moore-Dijkstra does not apply; the **rank algorithm** of the course (Ch7: peel the nodes layer by layer, relax in rank order) is exact in $O(|X| + |U|)$. **Bellman-Ford**, as the dynamic programme $\mathrm{OPT}(i, v)$ (Ch8), checks the result and would detect an absorbing circuit; ranks and Bellman-Ford agree on every run (`dag_check.py`). On the calm scenario at $\Delta = 15$ min the graph has 92 nodes and 567 arcs (`docs/commands.md`, M2-DAG (P7)).
 
 **Stay tax.** The Barcelona cruise tax (Llei 2/2026) is 6 € per passenger for a stay of at most 12 h and 4 € above, 4 488 passengers **[H]**. The assignment of the two columns is inferred from the source row `BOE_2026_6642` (`confidence: medium`), so this tax is not a verified tariff. It is a step in the stay duration, which the LP cannot represent.
 
@@ -169,7 +173,7 @@ $$\min f_1 \quad \text{subject to} \quad \sum_{i=1}^{m-1} (D_i - A_i) \ \ge\ \va
 
 (the row `ashore`). Each $\varepsilon$ is one LP, solved from the hours ashore of the base plan up to the maximum the windows allow (`max_ashore_h`), at `pareto.points = 11` evenly spaced values. **The dual of the `ashore` row is the slope of the front in € per extra hour ashore**, a direct reading of the Ch5 dual; the one-sided differences re-solved at $\varepsilon \pm \delta$ give the check. The routes are the base plan's, re-timed (not re-routed) at each point.
 
-**Comfort.** The bottleneck version, $\max H \le \varepsilon_3$, is handled exactly by arc pruning and a shortest path (polynomial): the comfort front re-plans the whole fixed point at each allowed maximum Hs of `pareto.comfort_h_max_m` = 5.0, 4.5, 4.0, 3.5 m **[H]** (company policy), and a value with no M1 route is reported in its row. The cumulative version would be a resource-constrained shortest path, NP-hard in general (Hansen 1980), and is not implemented.
+**Comfort.** The bottleneck version, $\max H \le \varepsilon_3$, is handled by arc pruning and M1's shortest paths (polynomial per pass, with the fixed-point caveat of M1): the comfort front re-plans the whole fixed point at each allowed maximum Hs of `pareto.comfort_h_max_m` = 5.0, 4.5, 4.0, 3.5 m **[H]** (company policy), and a value with no M1 route is reported in its row. The cumulative version would be a resource-constrained shortest path, NP-hard in general (Hansen 1980), and is not implemented.
 
 **Weighted sum.** Available through $w_i$ (`make dag --w`, the dashboard's `Valeur d'une heure à terre` slider). It finds only the supported points of the front (Das & Dennis 1997). The default is $w_i = 0$.
 
@@ -212,7 +216,9 @@ Safety is the hard tier (feasibility itself). Alerts are the compliance flags (a
 | M2-PL | $w_i$ replaced by the ε-constraint in the main results | $w_i = 0$ by default; the ε-constraint adds the `ashore` row |
 | M2-DAG | "M1 re-run per departure slot" | M1 is not re-run: each leg keeps its fixed-point route and is re-flown at each slot (weather and limits re-read, an unsafe arc pruned) |
 | M2-DAG | A few thousand arcs | 92 nodes and 567 arcs on `calm` at $\Delta = 15$ min |
+| M2-DAG | Stay arc cost $-w_i(\tau''-\tau)$, hence negative arcs; sail arc cost fuel plus ETS | A stay arc costs berth fuel plus ETS, minus $w_i\,(\tau''-\tau)$, plus the tax, and a sail arc also carries the hotel burn at sea (`m2_dag.py`). With the default $w_i = 0$ no arc is negative; they appear only when $w_i$ is set large (`--w 5000` **[H]**: 190 of 567 arcs) |
 | M3 | "Retarder (élargir la fenêtre)" | A shift of the published hours, not a widened window |
 | M3 | Lexicographic choice or ε-constraint | Lexicographic only; one situation at a time; the Palma daily cap is an alert, not a filter; no `GROUNDED_IN` edge (no seeded regulation grounds H_safe, a closure or a data conflict) |
+| M3 | Choice « sécurité > conformité > coût/satisfaction » | Safety is the feasibility status, then alerts, then **calls lost, then calls changed**, then cost; there is no satisfaction term (`recovery.ranked`) |
 
 `docs/commands.md` records the same deviations next to the measurements (M2-DAG, deviation D3; M3, deviations from the spec).

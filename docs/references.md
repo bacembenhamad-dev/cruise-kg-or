@@ -6,12 +6,17 @@ Titles are given only where the spec or `seed/sources.csv` gives them; a DOI alw
 
 ## Knowledge graphs for decision support
 
-Selected from the 8 articles of the course's Scopus list. The other six (A3–A8) were identified and judged weakly transferable (cybersecurity with metaheuristics, conceptual GraphRAG, machine learning); the spec cites them as panorama only and does not list them.
+A1 and A2 are from the 8 articles of the course's Scopus list; the spec recommends presenting A1, completed by A2. The other six (A3–A8) were identified and judged weakly transferable (cybersecurity with metaheuristics, conceptual GraphRAG, machine learning); the spec cites them as panorama only and does not list them.
 
 | Reference | DOI | Examination | Used for |
 |---|---|---|---|
 | A1 Peng, Wang, Hou, Zeng & Luo (2024), *Decision support method of ATC special situation disposal based on knowledge graph*, Systems Engineering and Electronics 46(12):4116–4127 | 10.12305/j.issn.1001-506X.2024.12.20 | Publisher page (abstract, figures, tables). The body text was not accessible | Ontology of regulations, checklists and cases, stored in Neo4j; the model for the `Situation → Measure` layer of the KG. Its decision-support step is not evaluated quantitatively |
-| A2 Deryck et al. (2019), LNCS 11784:52–66 | 10.1007/978-3-030-31095-0_4 | Full text | Rule → constraint → optimiser chain; co-execution reveals inconsistencies in the data, the origin of the La Goulette draft-conflict alert |
+| A2 Deryck et al. (2019), LNCS 11784:52–66 | 10.1007/978-3-030-31095-0_4 | Full text | Rule → constraint → optimiser chain; co-execution reveals inconsistencies in the data |
+
+Knowledge graphs in maritime decision-making, from the spec's maritime OR paragraph (not from the Scopus list):
+
+| Reference | DOI | Examination | Used for |
+|---|---|---|---|
 | Song et al. (2024) | 10.1016/j.oceaneng.2024.118882 | Not stated | The only example found of a KG that feeds a planner with constraints |
 | Gan et al. (2023) | 10.1016/j.ocecoaman.2023.106660 | Not stated | Listed with Song et al. in the spec; no individual role stated |
 | Zhong et al. (2022) | 10.3390/jmse10020203 | Not stated | Listed with Song et al. in the spec; no individual role stated |
