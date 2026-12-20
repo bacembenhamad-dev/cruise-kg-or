@@ -77,14 +77,17 @@ def run(env: Env) -> ExperimentResult:
     )
     figures = {f"bracket_{s}": bracket_figure(df, s) for s, df in frames.items()}
     tables = {"bracket": bracket_df}
-    sl, err = safe(
-        lambda: lp_slice(
-            (plan := env.plan("calm")).problem,
-            plan.schedule,
-            env.cfg["experiments"]["lp_slice_call"],
-            env.cfg["experiments"]["lp_slice_grid"],
+    try:
+        sl, err = safe(
+            lambda: lp_slice(
+                (plan := env.plan("calm")).problem,
+                plan.schedule,
+                env.cfg["experiments"]["lp_slice_call"],
+                env.cfg["experiments"]["lp_slice_grid"],
+            )
         )
-    )
+    except ValueError as exc:  # unknown call, empty slice or bad grid: the slice only is skipped
+        sl, err = None, str(exc)
     if sl is None:
         notes.append(f"Coupe à 2 legs ignorée : {err}")
     else:

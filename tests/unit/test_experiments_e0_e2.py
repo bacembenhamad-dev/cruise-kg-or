@@ -111,3 +111,14 @@ def test_e2_lp2d_left_out_when_calm_plan_fails():
     r = e2.run(_e2_env({("calm", 5.0): err, ("mistral_2025_03", 5.0): err}))
     assert "lp2d" not in r.tables and "lp2d" not in r.figures
     assert any(n.startswith("Coupe à 2 legs ignorée : ") for n in r.notes)
+
+
+def test_e2_bad_slice_call_is_a_note_and_keeps_the_bracket(calm_plan):
+    from cruise.experiments import e2
+
+    env = _e2_env({("calm", 5.0): calm_plan, ("mistral_2025_03", 5.0): calm_plan})
+    env.cfg["experiments"] = {**env.cfg["experiments"], "lp_slice_call": "XXX"}
+    r = e2.run(env)
+    assert set(r.tables) == {"bracket"} and not r.tables["bracket"].empty
+    assert set(r.figures) == {"bracket_calm", "bracket_mistral_2025_03"}
+    assert any(n.startswith("Coupe à 2 legs ignorée : ") and "XXX" in n for n in r.notes)
