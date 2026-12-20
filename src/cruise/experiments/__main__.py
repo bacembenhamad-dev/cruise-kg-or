@@ -40,6 +40,12 @@ def main(argv: list[str] | None = None) -> int:
     names = args.names or list(experiments.EXPERIMENTS)
 
     cfg = load_config()
+    if "E6" in names:
+        try:
+            common.check_overrides([*cfg["experiments"]["perturbed"], "n_exp", "k_prop"])
+        except ValueError as exc:
+            print(f"E6 : paramètre inconnu dans experiments.perturbed : {exc}")
+            return 2
     try:
         driver = kg_driver.get_driver()  # checks connectivity and credentials
     except RuntimeError as exc:

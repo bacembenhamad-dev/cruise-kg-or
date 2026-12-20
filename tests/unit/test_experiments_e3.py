@@ -84,6 +84,9 @@ def test_e3_run_shapes(calm_ctx, calm_plan, monkeypatch):
     assert (r.name, r.title) == ("E3", "Tempête — rejeu Mistral 28–31/03/2025")
     assert set(r.tables) == {"options", "choice", "h_max_sweep"}
     assert set(r.figures) == {"routes"}
+    assert r.figures["routes"].layout.title.text == (
+        "E3 — Tempête (Mistral rejoué) : route publiée et mesure retenue"
+    )
     assert [t.name for t in r.figures["routes"].data[1:3]] == ["Publié", "Option choisie"]
     assert seen["closed"] == [] and seen["situations"] == ["STORM_LEG"]
     assert list(r.tables["h_max_sweep"]["Hs max autorisée (m)"]) == sorted(

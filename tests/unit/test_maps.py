@@ -113,3 +113,14 @@ def test_routes_map_one_trace_per_series(legs, land):
     assert [t.name for t in fig.data] == ["Terre", "Publié", "Optimisé", "Ports"]
     assert list(fig.data[-1].text) == ports["id"].tolist()
     assert fig.layout.geo.showland is False
+
+
+@pytest.mark.unit
+def test_routes_map_title_and_zones(legs, land, zones):
+    zone = zones["IT_MPA"]
+    fig = routes_map({"Publié": legs}, load_ports(), land, title="T", zones=[zone])
+    assert fig.layout.title.text == "T"
+    assert [t.name for t in fig.data] == ["Terre", "Zone interdite : IT_MPA", "Publié", "Ports"]
+    assert fig.data[1].fill == "toself" and fig.data[1].fillcolor == "rgba(214,39,40,0.25)"
+    assert fig.data[1].line.color == "rgb(214,39,40)"
+    assert routes_map({"Publié": legs}, load_ports(), land).layout.title.text is None

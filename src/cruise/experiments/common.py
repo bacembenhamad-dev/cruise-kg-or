@@ -1,6 +1,6 @@
 """Shared plumbing of the experiments: result container, cached model environment, writers."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
@@ -132,6 +132,15 @@ def rebuild_context(
     )
 
 
+def check_overrides(names: Iterable[str]) -> None:
+    """Raise ValueError naming every parameter in `names` absent from the seed parameters."""
+    from cruise.data.seed_files import load_parameters
+
+    unknown = sorted(set(names) - set(load_parameters()))
+    if unknown:
+        raise ValueError(", ".join(unknown))
+
+
 def uniform_ets(c: M2Context, factor: float = 1.0) -> M2Context:
     """`c` with every leg's ETS factor and every stay's `ets_factor` set to `factor`."""
     return replace(
@@ -175,7 +184,7 @@ def md_table(df: pd.DataFrame, digits: int = 2) -> str:
 
 
 def write_result(res: ExperimentResult, out_dir: Path, elapsed_s: float) -> list[Path]:
-    """Replace this experiment's files in `out_dir`: CSV tables, HTML figures and `e<N>.md`."""
+    """Replace this experiment's files in `out_dir`: CSV, HTML and JSON figures, `e<N>.md`."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = res.name.lower()
@@ -189,6 +198,9 @@ def write_result(res: ExperimentResult, out_dir: Path, elapsed_s: float) -> list
     for key, fig in res.figures.items():
         path = out_dir / f"{stem}_{key}.html"
         fig.write_html(path, include_plotlyjs=True, div_id=f"{stem}_{key}")
+        paths.append(path)
+        path = out_dir / f"{stem}_{key}.json"
+        fig.write_json(path)
         paths.append(path)
     lines = [f"# {res.name} — {res.title}", "", f"Durée : {elapsed_s:.1f} s"]
     if res.notes:

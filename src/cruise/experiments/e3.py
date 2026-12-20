@@ -93,7 +93,14 @@ def run(env: Env) -> ExperimentResult:
         stops |= {x.port_id for x in chosen.option.calls}
     ports = load_ports()
     land = load_land().simplify(LAND_TOLERANCE, preserve_topology=True)
-    figures = {"routes": routes_map(series, ports[ports["id"].isin(stops)], land)}
+    figures = {
+        "routes": routes_map(
+            series,
+            ports[ports["id"].isin(stops)],
+            land,
+            title="E3 — Tempête (Mistral rejoué) : route publiée et mesure retenue",
+        )
+    }
 
     notes = [
         "Hypothèse : élagage d'arcs ; contournement, décalage du départ (DAG) ou mesure M3 ; "

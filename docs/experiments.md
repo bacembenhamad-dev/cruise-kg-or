@@ -4,24 +4,24 @@ The experiments of spec §9.1, run from one command. Every measured number below
 
 ## Run
 
-- **Date:** 2026-12-18, 17:47:25 to 17:48:56 (+01:00).
-- **Code:** commit `98c32d0` (branch `p10-experiments`, after the final-review fixes). Neo4j already seeded (no `make seed`); the experiments read the graph and write nothing to it. Hybrid scrubber; sweep values from the `experiments:` block of `conf/config.yaml`.
+- **Date:** 2026-12-20 (re-run for P11).
+- **Code:** branch `p11-poster`, with the P11 Task 1 changes (figure JSON, map titles, E5 zone and net alerts). Neo4j already seeded (no `make seed`); the experiments read the graph and write nothing to it. Hybrid scrubber; sweep values from the `experiments:` block of `conf/config.yaml`.
 - **Command:** `make up`, then `make experiments 2>&1 | tee outputs/experiments_run.log`. Exit 0.
-- **Total time:** 91 s wall for the `make` call (taken with `date` around it, container start included). The per-experiment lines sum to 84.6 s **[C]**.
+- **Total time:** 104 s wall for the `make` call (`time`, container start included). The per-experiment lines sum to 97.5 s **[C]**.
 
 | Experiment | Time (s) |
 |---|---|
-| E0 | 2.7 |
-| E1 | 4.8 |
+| E0 | 2.8 |
+| E1 | 5.5 |
 | E2 | 0.2 |
-| E3 | 10.2 |
-| E4 | 1.4 |
-| E5 | 6.9 |
-| E6 | 58.4 |
+| E3 | 12.0 |
+| E4 | 1.6 |
+| E5 | 8.0 |
+| E6 | 67.4 |
 
 One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one batch, so an experiment that reuses an earlier plan is faster: E2 took 0.2 s here because E1 had already built both of its plans; run alone it builds the Mistral plan itself (2.5 s in the subset run below).
 
-**Determinism.** Before this run, the outputs of the previous batch (commit `82750d4`) were copied to `outputs/experiments_before_fix/`. `cmp` finds 18 of the 20 CSV files identical, among them all 14 of E0, E2, E3, E4 and E6 (for those the fixes change failure handling only), and all 12 HTML figures identical. The two that differ change on purpose: `e1_published_safety.csv` (now three scenarios) and `e5_summary.csv` (the zones `Détail`). Earlier checks, on commit `82750d4`: the 20 CSV files were copied aside, then `make experiments EXP="E0 E2 E4"` (exit 0; E0 2.7 s, E2 2.5 s, E4 1.4 s in `outputs/experiments_determinism.log`) rewrote only the files of E0, E2 and E4, and `cmp` found all 10 identical; a second full batch into another folder (`make experiments EXP="--out outputs/experiments_check"`, exit 0, 97 s wall) gave all 20 CSV files and all 12 HTML figures byte-identical to the first run, its `e<N>.md` files differing only in their `Durée` line and E1's LP solve times.
+**Determinism.** Before this run, the outputs of the previous batch (commit `82750d4`) were copied to `outputs/experiments_before_fix/`. `cmp` finds 18 of the 20 CSV files identical, among them all 14 of E0, E2, E3, E4 and E6 (for those the fixes change failure handling only), and all 12 HTML figures identical. The two that differ change on purpose: `e1_published_safety.csv` (now three scenarios) and `e5_summary.csv` (the zones `Détail`). P11 re-run (`outputs/experiments` copied to `outputs/experiments_before_p11` first, then `make experiments`, exit 0): `cmp` finds every `.csv` and `.html` identical except `e3_routes.html` and `e5_routes_zones.html` (new title, and the zone drawn on the E5 map) and `e5_summary.csv` (new column); each of the 12 figures now has a `.json` next to its `.html`. Earlier checks, on commit `82750d4`: the 20 CSV files were copied aside, then `make experiments EXP="E0 E2 E4"` (exit 0; E0 2.7 s, E2 2.5 s, E4 1.4 s in `outputs/experiments_determinism.log`) rewrote only the files of E0, E2 and E4, and `cmp` found all 10 identical; a second full batch into another folder (`make experiments EXP="--out outputs/experiments_check"`, exit 0, 97 s wall) gave all 20 CSV files and all 12 HTML figures byte-identical to the first run, its `e<N>.md` files differing only in their `Durée` line and E1's LP solve times.
 
 **Outputs** (git-ignored): `outputs/experiments/e<N>.md`, one `e<N>_<table>.csv` per table, one `e<N>_<figure>.html` per figure (offline Plotly, the library inlined, about 4.8 MB each). The run log is `outputs/experiments_run.log`.
 
@@ -36,7 +36,7 @@ One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one 
 | E2 | met | PL ≤ OPT ≤ DAG on all 22 rows; the gaps shrink as J grows and Δ falls (not at every DAG step) |
 | E3 | met in this scenario | arcs pruned, departure delays and M3 measures found; no feasible option or sweep point exceeds its Hs cap |
 | E4 | **partly met** | carbon cost rises with the EUA price; one of the two 50 % legs speeds up, the other does not move |
-| E5 | met | an incompatible substitute (BCN closure only, 1 of 5), a misestimated ETS cost and 9 missed zone alerts, of which 3 are the no-go crossings and 6 are crossings the full-context plan also makes |
+| E5 | met | an incompatible substitute (BCN closure only, 1 of 5), a misestimated ETS cost and 9 missed zone alerts, of which 3 are the no-go crossings and 6 are crossings the full-context plan also makes (net of those: 3) |
 | E6 | met for one decision | the M3 storm ranking is identical under all 8 perturbations (Kendall τ = 1.00) |
 
 ## E0 — Calibration
@@ -267,7 +267,7 @@ Table `choice` (`e3_choice.csv`):
 - The option `Coût (€)` is the DAG exact cost plus the stay tax; the sweep's `Coût total (€)` is the M2-PL plan without tax. The two columns are not comparable.
 - The sweep table has no route length, so the detour behind the lower Hs at 4.2 m is not measured here.
 
-**Figure:** `e3_routes.html` (**poster: the map**; published route and chosen option's route, ports; no title, no Hs field).
+**Figure:** `e3_routes.html` (**poster: the map**; published route and chosen option's route, ports; titled « E3 — Tempête (Mistral rejoué) : route publiée et mesure retenue », no Hs field).
 
 ## E4 — Regulation
 
@@ -403,11 +403,11 @@ Phase-in years, `calm` (`e4_phase_in.csv`):
 
 Table `summary` (`e5_summary.csv`):
 
-| Ablation | Contexte retiré | Violations | Erreur de coût (€) | Alertes manquées | Détail |
-|---|---|---|---|---|---|
-| Filtre portuaire | Compatibilité port ↔ navire (Q1) | 1 | — | 1 | substituts incompatibles : BCN → VFR |
-| φ ETS uniforme | Facteur ETS par leg (φ = 1) | 0 | 37057.14 | 0 | regret : 10.74 € |
-| Zones | Zones d'exclusion et rejet ouvert | 3 | -8133.67 | 9 | legs en zone interdite : 3 (LGO → PMO), 4 (PMO → NAP), 5 (NAP → LIV) ; passages sans zones : FR_3NM × 2, IT_MPA × 3, NWMED_PSSA × 4 ; passages du plan complet : FR_3NM × 2, NWMED_PSSA × 4 ; communs aux deux : 6 |
+| Ablation | Contexte retiré | Violations | Erreur de coût (€) | Alertes manquées | Alertes manquées nettes | Détail |
+|---|---|---|---|---|---|---|
+| Filtre portuaire | Compatibilité port ↔ navire (Q1) | 1 | — | 1 | 1 | substituts incompatibles : BCN → VFR |
+| φ ETS uniforme | Facteur ETS par leg (φ = 1) | 0 | 37057.14 | 0 | 0 | regret : 10.74 € |
+| Zones | Zones d'exclusion et rejet ouvert | 3 | -8133.67 | 9 | 3 | legs en zone interdite : 3 (LGO → PMO), 4 (PMO → NAP), 5 (NAP → LIV) ; passages sans zones : FR_3NM × 2, IT_MPA × 3, NWMED_PSSA × 4 ; passages du plan complet : FR_3NM × 2, NWMED_PSSA × 4 ; communs aux deux : 6 |
 
 Table `ports` (`e5_ports.csv`):
 
@@ -423,13 +423,13 @@ Table `ports` (`e5_ports.csv`):
 - **Port filter.** Without Q1, closing BCN makes M3 choose VFR, a port Q1 marks incompatible (1 violation). This happens for the BCN closure only: for the other 4 of the 5 closures the unfiltered choice is not an incompatible port. For BCN, 2 of the 3 unfiltered candidates are incompatible (CEQ, VFR); NAP and LIV have 1 each, but the choice there is not an incompatible port. The La Goulette draft conflict goes undetected (1 missed alert).
 - **Uniform φ.** The ablated plan's ETS cost is 37057.14 € above its ETS cost re-evaluated with the true φ, so the cost is misestimated; but the plan it picks costs only 10.74 € more than the full-context plan in reality (regret). The error is in the estimate, hardly in the decision.
 - **Zones.** Without zones, 3 legs cross a no-go zone (LGO → PMO, PMO → NAP, NAP → LIV) and the plan looks 8133.67 € cheaper than the full-context plan.
-- **What the 9 missed alerts are.** « Alertes manquées » counts the (leg, zone) crossings of the ablated plan in the regulatory zones other than the ECA: alerts the full context raises and the ablated system, which no longer knows the zones, cannot. By zone (`Détail`) they are IT_MPA × 3, FR_3NM × 2 and NWMED_PSSA × 4. The 3 IT_MPA crossings are the no-go crossings (IT_MPA is the no-go zone), so they are also the 3 `Violations`. The full-context plan itself crosses FR_3NM × 2 and NWMED_PSSA × 4, and 6 (leg, zone) pairs are common to the two plans: all of the full plan's 6 crossings **[C]**. So 6 of the 9 are crossings the full-context plan makes too, which the ablation does not cause; the ablated routing adds only 9 − 6 = 3 crossings **[C]**, the IT_MPA ones already counted as violations.
+- **What the 9 missed alerts are.** « Alertes manquées » counts the (leg, zone) crossings of the ablated plan in the regulatory zones other than the ECA: alerts the full context raises and the ablated system, which no longer knows the zones, cannot. By zone (`Détail`) they are IT_MPA × 3, FR_3NM × 2 and NWMED_PSSA × 4. The 3 IT_MPA crossings are the no-go crossings (IT_MPA is the no-go zone), so they are also the 3 `Violations`. The full-context plan itself crosses FR_3NM × 2 and NWMED_PSSA × 4, and 6 (leg, zone) pairs are common to the two plans: all of the full plan's 6 crossings **[C]**. « Alertes manquées nettes » counts only the crossings the full-context plan does not make: `len(set(cut) - set(full))` = 3 for the Zones row, the IT_MPA ones (the port-filter row repeats its count, the φ row is 0). So 6 of the 9 are crossings the full-context plan makes too, which the ablation does not cause; the ablated routing adds only 9 − 6 = 3 crossings **[C]**, the IT_MPA ones already counted as violations.
 
 **Conclusion légitime (spec):** « valeur du **contexte** (pas du SGBD) ».
 
-**What E5 does not show.** It measures the context, not the database: the same rules could come from tables (spec §5.3). The closures are scenario inputs **[H]**, and only `calm` runs. At NAP, "—" means the choice made without the filter substitutes no port, or no option was feasible; the table does not say which option was chosen. "Alertes manquées" for zones counts (leg, zone) crossings, not distinct zones, and it is not net of the crossings the full-context plan also makes (6 of the 9 here); a baseline-subtracted count is a P11 follow-up.
+**What E5 does not show.** It measures the context, not the database: the same rules could come from tables (spec §5.3). The closures are scenario inputs **[H]**, and only `calm` runs. At NAP, "—" means the choice made without the filter substitutes no port, or no option was feasible; the table does not say which option was chosen. "Alertes manquées" for zones counts (leg, zone) crossings, not distinct zones, and the net column removes the crossings the full-context plan also makes (6 of the 9 here, leaving 3).
 
-**Figure:** `e5_routes_zones.html` (**poster: the ablation**; routes with the full context and without zones; the no-go zone itself is not drawn).
+**Figure:** `e5_routes_zones.html` (**poster: the ablation**; routes with the full context and without zones; titled « E5 — Routes avec et sans les zones du KG »; the no-go zone IT_MPA is drawn as a filled red area, trace « Zone interdite : IT_MPA »).
 
 ## E6 — Sensitivity
 
@@ -463,16 +463,16 @@ Table `sensitivity` (`e6_sensitivity.csv`):
 
 The spec (§12) names four result figures for the poster:
 
-| Spec §12 | File (`outputs/experiments/`) |
-|---|---|
-| Carte | `e3_routes.html` |
-| Pareto avec pente duale | `e1_pareto_calm.html` |
-| Encadrement PL/DAG | `e2_bracket_calm.html` (Mistral: `e2_bracket_mistral_2025_03.html`) |
-| Ablation | `e5_routes_zones.html` |
+| Spec §12 | File (`outputs/experiments/`) | JSON |
+|---|---|---|
+| Carte | `e3_routes.html` | `e3_routes.json` |
+| Pareto avec pente duale | `e1_pareto_calm.html` | `e1_pareto_calm.json` |
+| Encadrement PL/DAG | `e2_bracket_calm.html` (Mistral: `e2_bracket_mistral_2025_03.html`) | `e2_bracket_calm.json` |
+| Ablation | `e5_routes_zones.html` | `e5_routes_zones.json` |
 
-The figures are HTML for now. Static PNG export comes with the poster (P11); it needs kaleido and a Chromium in the image, a download that has not been approved.
+Every figure is also written as Plotly JSON (`e<N>_<key>.json`); the poster restyles these without Neo4j and prints to PDF through headless Edge (decision D1), so no kaleido and no Chromium in the image.
 
-**Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map has no title and draws no zone polygon (both in the P10 follow-ups). This run's 12 HTML files are byte-identical to the previous batch's (`cmp`, see Run), so the check holds for them.
+**Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map now has a title and draws the no-go zone, as does the E3 map's title; the check was made before that change, and the other HTML files are byte-identical to the previous batch's (`cmp`, see Run).
 
 ## Deviations from the spec table
 

@@ -1,10 +1,20 @@
+import copy
+
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 import pytest
 
 from cruise.config import load_config
 from cruise.experiments.__main__ import KG_EMPTY, main
-from cruise.experiments.common import ExperimentEnv, ExperimentResult, md_table, safe, write_result
+from cruise.experiments.common import (
+    ExperimentEnv,
+    ExperimentResult,
+    check_overrides,
+    md_table,
+    safe,
+    write_result,
+)
 from cruise.models.dijkstra import NoRoute
 from cruise.weather.snapshot import SnapshotError
 from tests.experiment_fakes import FakeEnv
@@ -56,7 +66,7 @@ def test_md_table_nan_is_a_dash():
     assert md_table(pd.DataFrame({"τ": [float("nan")]})).splitlines()[-1] == "| — |"
 
 
-def test_write_result_writes_csv_html_and_md(tmp_path):
+def test_write_result_writes_csv_html_json_and_md(tmp_path):
     res = ExperimentResult(
         "E9",
         "Essai",
@@ -65,7 +75,7 @@ def test_write_result_writes_csv_html_and_md(tmp_path):
         ("Hypothèse : aucune.",),
     )
     paths = write_result(res, tmp_path, elapsed_s=1.25)
-    assert {p.name for p in paths} == {"e9_t.csv", "e9_f.html", "e9.md"}
+    assert {p.name for p in paths} == {"e9_t.csv", "e9_f.html", "e9_f.json", "e9.md"}
     md = (tmp_path / "e9.md").read_text(encoding="utf-8")
     assert md.startswith("# E9 — Essai") and "Durée : 1.2 s" in md and "Hypothèse : aucune." in md
 
@@ -213,3 +223,35 @@ def test_main_leaves_other_experiments_files_alone(monkeypatch, tmp_path):
     _patch_main(monkeypatch, runner=lambda name: lambda env: ExperimentResult(name, "x", {}))
     assert main(["E3", "--out", str(tmp_path)]) == 0
     assert {"e2_x.csv", "e2.md", "e10_x.csv", "e3.md"} == {p.name for p in tmp_path.iterdir()}
+
+
+def test_write_result_writes_figure_json(tmp_path):
+    fig = go.Figure(layout={"title": {"text": "Titre"}})
+    res = ExperimentResult("E9", "t", {}, {"fig": fig}, ())
+    paths = write_result(res, tmp_path, 0.1)
+    assert pio.read_json(tmp_path / "e9_fig.json").layout.title.text == "Titre"
+    assert "e9_fig.json" in {p.name for p in paths}
+
+
+def test_check_overrides_rejects_unknown():
+    check_overrides(["k_prop", "sfoc_t_per_mwh"])
+    with pytest.raises(ValueError, match="nope") as e:
+        check_overrides(["k_prop", "nope", "nada"])
+    assert "nada" in str(e.value) and "k_prop" not in str(e.value)
+
+
+def test_main_stops_before_batch_on_unknown_override(monkeypatch, capsys):
+    ran = []
+    _patch_main(
+        monkeypatch,
+        down="ServiceUnavailable",  # the driver must not even be opened
+        runner=lambda name: lambda env: ran.append(name),
+    )
+    cfg = copy.deepcopy(load_config())
+    cfg["experiments"]["perturbed"] = ["nope"]
+    monkeypatch.setattr("cruise.experiments.__main__.load_config", lambda: cfg)
+    assert main(["E0", "E6"]) == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "E6 : paramètre inconnu dans experiments.perturbed : nope"
+    ]
+    assert ran == []

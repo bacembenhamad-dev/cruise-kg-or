@@ -3,6 +3,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 from shapely.geometry import LineString
 
@@ -40,6 +41,7 @@ SUMMARY_COLUMNS = [
     "Violations",
     "Erreur de coût (€)",
     "Alertes manquées",
+    "Alertes manquées nettes",
     "Détail",
 ]
 
@@ -208,9 +210,12 @@ def test_e5_run_shapes(calm_ctx, calm_plan, monkeypatch):
     r = e5.run(env)
     assert (r.name, r.title) == ("E5", "Ablation du contexte (KG)")
     assert set(r.tables) == {"summary", "ports"} and set(r.figures) == {"routes_zones"}
-    assert [t.name for t in r.figures["routes_zones"].data[1:3]] == [
-        "Contexte complet",
-        "Sans zones",
+    names = [t.name for t in r.figures["routes_zones"].data]
+    assert names[-3:-1] == ["Contexte complet", "Sans zones"]
+    fig = r.figures["routes_zones"]
+    assert fig.layout.title.text == "E5 — Routes avec et sans les zones du KG"
+    assert [t.name for t in fig.data if str(t.name).startswith("Zone interdite : ")] == [
+        f"Zone interdite : {z.id}" for z in calm_ctx.ctx.no_go
     ]
     assert list(r.tables["summary"].columns) == SUMMARY_COLUMNS
     assert list(r.tables["ports"].columns) == PORT_COLUMNS
@@ -239,6 +244,31 @@ def test_e5_run_failed_ablated_plans_do_not_crash(calm_ctx, calm_plan, monkeypat
     r = e5.run(env)
     s = r.tables["summary"]
     assert len(s) == 3 and "aucune route MRS → BCN" in s.loc[2, "Détail"]
-    assert [t.name for t in r.figures["routes_zones"].data[1:-1]] == ["Contexte complet"]
+    names = [t.name for t in r.figures["routes_zones"].data]
+    assert names[-2] == "Contexte complet" and "Sans zones" not in names
     assert list(r.tables["ports"]["Option choisie (sans filtre)"]) == ["—", "PMI"]
     assert any("aucune route MRS → BCN" in n for n in r.notes)
+
+
+def test_summary_table_net_missed_alerts(calm_ctx, calm_plan, monkeypatch):
+    ablated = replace(calm_plan, routes=list(calm_plan.routes)[::-1])
+    cut = [(3, "IT_MPA"), (1, "FR_3NM")]
+    monkeypatch.setattr(
+        e5, "crossings", lambda routes, zones: cut if routes is ablated.routes else cut[1:]
+    )
+    ports = port_rows(calm_ctx, COMPAT_FRAME, {"BCN": "BON", "LGO": "PMI"}, n=3)
+    df = summary_table(calm_ctx, calm_plan, ports, (2, 0), calm_plan, ablated)
+    p, phi, z = (df.iloc[i] for i in range(3))
+    assert z["Alertes manquées"] == 2 and z["Alertes manquées nettes"] == 1
+    assert p["Alertes manquées nettes"] == p["Alertes manquées"] == 2
+    assert phi["Alertes manquées nettes"] == 0
+    assert str(df["Alertes manquées nettes"].dtype) == "Int64"
+    assert list(df.columns).index("Alertes manquées nettes") == (
+        list(df.columns).index("Alertes manquées") + 1
+    )
+
+
+def test_summary_table_net_is_na_when_zones_plan_failed(calm_ctx, calm_plan):
+    ports = port_rows(calm_ctx, COMPAT_FRAME, {"BCN": "PMI"}, n=3)
+    df = summary_table(calm_ctx, calm_plan, ports, (0, 0), calm_plan, "fenêtres")
+    assert pd.isna(df.iloc[2]["Alertes manquées nettes"])

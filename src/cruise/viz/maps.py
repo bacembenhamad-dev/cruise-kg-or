@@ -1,6 +1,7 @@
 """Significant wave height map (Plotly Scattergeo, no tiles, works offline)."""
 
 import sys
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from cruise.data.zones import NOGO_ZONE, Zone
 from cruise.weather.snapshot import WeatherSnapshot, index_at, load_scenarios
 
 HS_RANGE_M = (0.0, 7.0)
+NOGO_FILL = "rgba(214,39,40,0.25)"
+NOGO_LINE = "rgb(214,39,40)"
 OUT_DIR = Path("outputs")
 CREDIT = "Weather data by Open-Meteo.com (CC BY 4.0)"
 OCEAN = "rgb(225, 238, 248)"
@@ -206,15 +209,44 @@ def hs_map(
     return fig
 
 
+def _zone_trace(zone: Zone) -> go.Scattergeo:
+    """A no-go zone as one filled red trace "Zone interdite : <id>"."""
+    lon: list[float | None] = []
+    lat: list[float | None] = []
+    for ring in _rings(zone.geometry):
+        lon += [*ring[:, 0], None]
+        lat += [*ring[:, 1], None]
+    return go.Scattergeo(
+        lon=lon,
+        lat=lat,
+        mode="lines",
+        fill="toself",
+        name=f"Zone interdite : {zone.id}",
+        fillcolor=NOGO_FILL,
+        line={"width": 1.5, "color": NOGO_LINE},
+        hovertext=zone.name,
+        hoverinfo="text",
+    )
+
+
 def routes_map(
-    series: dict[str, list[LineString]], ports: pd.DataFrame, land: BaseGeometry
+    series: dict[str, list[LineString]],
+    ports: pd.DataFrame,
+    land: BaseGeometry,
+    *,
+    title: str | None = None,
+    zones: Sequence[Zone] = (),
 ) -> go.Figure:
-    """Routes over the seed land: "Terre", one line trace per series, then the "Ports" markers.
+    """Routes over the seed land: "Terre", one filled trace per zone of `zones`, one line trace
+    per series, then the "Ports" markers.
 
     Each series is a list of (lon, lat) legs joined with None in one trace; colours cycle
     through SERIES_COLOURS. `ports` has the columns id, name, lat, lon (`load_ports()`).
+    `title`, when given, is the figure title.
     """
     fig = go.Figure(_land_trace(land))
+    for zone in zones:
+        fig.add_trace(_zone_trace(zone))
     for n, (name, lines) in enumerate(series.items()):
         lon: list[float | None] = []
         lat: list[float | None] = []
@@ -245,7 +277,9 @@ def routes_map(
         )
     )
     _offline_geos(fig)
-    fig.update_layout(margin={"l": 10, "r": 10, "t": 30, "b": 10})
+    fig.update_layout(margin={"l": 10, "r": 10, "t": 30 if title is None else 60, "b": 10})
+    if title is not None:
+        fig.update_layout(title={"text": title})
     return fig
 
 

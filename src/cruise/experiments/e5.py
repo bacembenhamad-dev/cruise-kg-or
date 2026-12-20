@@ -39,6 +39,7 @@ SUMMARY_COLUMNS = [
     "Violations",
     "Erreur de coût (€)",
     "Alertes manquées",
+    "Alertes manquées nettes",
     "Détail",
 ]
 NONE = "—"
@@ -157,6 +158,7 @@ def summary_table(
             len(violating),
             np.nan,
             alerts[0] - alerts[1],
+            alerts[0] - alerts[1],
             f"substituts incompatibles : {detail}"
             if detail
             else "aucun substitut incompatible choisi",
@@ -164,7 +166,7 @@ def summary_table(
     )
 
     if isinstance(phi, str):
-        rows.append(["φ ETS uniforme", "Facteur ETS par leg (φ = 1)", 0, np.nan, 0, phi])
+        rows.append(["φ ETS uniforme", "Facteur ETS par leg (φ = 1)", 0, np.nan, 0, 0, phi])
     else:
         real = true_cost(phi, c)
         rows.append(
@@ -174,12 +176,15 @@ def summary_table(
                 0,
                 phi.optimised.ets_eur - real.ets_eur,
                 0,
+                0,
                 f"regret : {real.total_eur - plan.optimised.total_eur:.2f} €",
             ]
         )
 
     if isinstance(zones, str):
-        rows.append(["Zones", "Zones d'exclusion et rejet ouvert", pd.NA, np.nan, pd.NA, zones])
+        rows.append(
+            ["Zones", "Zones d'exclusion et rejet ouvert", pd.NA, np.nan, pd.NA, pd.NA, zones]
+        )
     else:
         bans = crossings(zones.routes, c.ctx.no_go)
         legs = sorted({k for k, _ in bans})
@@ -199,11 +204,14 @@ def summary_table(
                 len(legs),
                 zones.optimised.total_eur - plan.optimised.total_eur,
                 len(cut),
+                len(set(cut) - set(full)),
                 " ; ".join(detail),
             ]
         )
     df = pd.DataFrame(rows, columns=SUMMARY_COLUMNS)
-    return df.astype({"Violations": "Int64", "Alertes manquées": "Int64"})
+    return df.astype(
+        {"Violations": "Int64", "Alertes manquées": "Int64", "Alertes manquées nettes": "Int64"}
+    )
 
 
 def run(env: Env) -> ExperimentResult:
@@ -260,7 +268,15 @@ def run(env: Env) -> ExperimentResult:
     all_ports = load_ports()
     stops = all_ports[all_ports["id"].isin(published)]
     land = load_land().simplify(LAND_TOLERANCE, preserve_topology=True)
-    figures = {"routes_zones": routes_map(series, stops, land)}
+    figures = {
+        "routes_zones": routes_map(
+            series,
+            stops,
+            land,
+            title="E5 — Routes avec et sans les zones du KG",
+            zones=c.ctx.no_go,
+        )
+    }
 
     notes += [
         "Sans filtre portuaire : Q1 est remplacé par une table où tout port est compatible ; "
@@ -275,6 +291,9 @@ def run(env: Env) -> ExperimentResult:
         "zone, à côté de ceux du plan complet (qui les signale) et du nombre de passages communs "
         "aux deux plans ; la zone d'exclusion figure aussi dans « Violations ».",
     ]
+    notes.append(
+        "« Alertes manquées nettes » ne compte que les passages que le plan complet ne fait pas."
+    )
     for label, e in (("φ uniforme", phi_err), ("Sans zones", zones_err)):
         if e:
             notes.append(f"Ablation « {label} » sans plan : {e}")
