@@ -1,6 +1,7 @@
 """Every number the poster prints from the experiments, read from `outputs/experiments/*.csv`."""
 
 import math
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -16,6 +17,8 @@ GAIN_KEYS: dict[str, str] = {
     "e1_gain_mistral_2025_03": "mistral_2025_03",
 }
 VERTEX_TOL_H = 1e-6
+# E5 `Détail` of the uniform-φ row: « regret : 10.74 € » (sign, digits, spaces, one decimal mark)
+REGRET_RE = re.compile(r"regret\s*:\s*([-\u2212]?\d[\d\s\u202f\u00a0]*(?:[.,]\d+)?)")
 
 
 class PosterInputError(Exception):
@@ -92,6 +95,28 @@ def _text(df: pd.DataFrame, col: str) -> str:
     return DASH if pd.isna(v) or not str(v).strip() else str(v).strip()
 
 
+def _regret(summary: pd.DataFrame, phi: pd.Series) -> str:
+    """Decision regret of the uniform-φ ablation, from its `Détail` (« regret : 10.74 € »)."""
+    if "Détail" not in summary.columns or not phi.any():
+        return DASH
+    m = REGRET_RE.search(str(summary.loc[phi, "Détail"].iloc[0]))
+    if not m:
+        return DASH
+    s = re.sub(r"[\s\u202f\u00a0]", "", m[1]).replace("\u2212", "-").replace(",", ".")
+    return _num(_float(s), 2, "€")
+
+
+def _status_at(sweep: pd.DataFrame, h_max: float | None) -> str:
+    """« faisable » / « infaisable » for the E3 sweep row at `h_max`; « — » when absent."""
+    col, status = "Hs max autorisée (m)", "Statut"
+    if h_max is None or col not in sweep.columns or status not in sweep.columns:
+        return DASH
+    rows = sweep[(pd.to_numeric(sweep[col], errors="coerce") - h_max).abs() < 1e-9]
+    if rows.empty or pd.isna(rows[status].iloc[0]):
+        return DASH
+    return "faisable" if str(rows[status].iloc[0]).strip() == "faisable" else "infaisable"
+
+
 def _lp2d(df: pd.DataFrame) -> tuple[str, str]:
     """Vertex count of the Ch2 slice and whether the M2 optimum is one of the vertices."""
     cols = ["Point", "t entrant (h)", "t sortant (h)"]
@@ -111,8 +136,11 @@ def _lp2d(df: pd.DataFrame) -> tuple[str, str]:
     return str(len(vertices)), "oui" if at_vertex else "non"
 
 
-def poster_numbers(exp_dir: Path) -> dict[str, str]:
+def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, str]:
     """Formatted poster values keyed by name; « — » for a missing row or value.
+
+    `h_safe_m` (seed H_safe) selects the E3 sweep row that says whether the published
+    itinerary stays feasible without a recovery measure (`e3_published_at_h_safe`).
 
     Raises:
         PosterInputError: if one of the experiment CSVs is missing.
@@ -126,6 +154,7 @@ def poster_numbers(exp_dir: Path) -> dict[str, str]:
             "e2_bracket",
             "e2_lp2d",
             "e3_choice",
+            "e3_h_max_sweep",
             "e4_totals_calm",
             "e5_summary",
             "e5_ports",
@@ -160,6 +189,7 @@ def poster_numbers(exp_dir: Path) -> dict[str, str]:
     n["e3_measure"] = _text(choice, "Mesure choisie")
     n["e3_hs_max"] = _num(_cell(choice, "Hs max (m)"), 2)
     n["e3_delay_max"] = _num(_cell(choice, "Retard max (h)"), 2)
+    n["e3_published_at_h_safe"] = _status_at(t["e3_h_max_sweep"], h_safe_m)
 
     eua = t["e4_totals_calm"]
     prices = pd.to_numeric(
@@ -174,6 +204,7 @@ def poster_numbers(exp_dir: Path) -> dict[str, str]:
     n["e5_net_alerts"] = _num(_cell(summary, "Alertes manquées nettes", zones), 0)
     phi = _row(summary, "Ablation", "φ ETS uniforme")
     n["e5_ets_error"] = _num(_cell(summary, "Erreur de coût (€)", phi), 0, "€")
+    n["e5_ets_regret"] = _regret(summary, phi)
     n["e5_incompatible"] = _ratio(t["e5_ports"], "Choix incompatible")
 
     sens = t["e6_sensitivity"]

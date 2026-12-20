@@ -44,10 +44,10 @@ class FigureSlot(NamedTuple):
 
 
 FIGURES: dict[str, FigureSlot] = {
-    "e3_routes": FigureSlot(259, 188, geo=True),
+    "e3_routes": FigureSlot(259, 180, geo=True),
     "e1_pareto_calm": FigureSlot(246, 168),
-    "e2_bracket_calm": FigureSlot(259, 138),
-    "e5_routes_zones": FigureSlot(259, 188, geo=True),
+    "e2_bracket_calm": FigureSlot(259, 124),
+    "e5_routes_zones": FigureSlot(259, 176, geo=True),
     "e2_lp2d": FigureSlot(246, 168),
 }
 
@@ -64,10 +64,10 @@ def _px(mm: float) -> int:
     return round(mm * PX_PER_MM)
 
 
-def _short(v: float) -> str:
-    """French number with as many decimals as the value needs (up to 6)."""
+def _short(v: float, min_decimals: int = 0) -> str:
+    """French number with as many decimals as the value needs (up to 6, at least `min_decimals`)."""
     decimals = len(f"{v:.6f}".rstrip("0").split(".")[1])
-    return fr_num(v, decimals)
+    return fr_num(v, max(decimals, min_decimals))
 
 
 def _missing(path: Path) -> PosterInputError:
@@ -176,7 +176,7 @@ def figure_div(exp_dir: Path, key: str) -> str:
 def _values(nums: dict[str, str]) -> dict[str, str]:
     """Poster numbers as HTML spans, plus the derived strings the templates use."""
     vals = {k: f'<span class="n">{escape(v)}</span>' for k, v in nums.items()}
-    vals["e3_measure"] = f"« {escape(nums['e3_measure'])} »"
+    vals["e3_measure"] = f"«\u00a0{escape(nums['e3_measure'])}\u00a0»"
     for key, unit in (("e3_hs_max", "m"), ("e3_delay_max", "h")):
         v = nums[key]
         vals[f"{key}_u"] = f'<span class="n">{escape(v if v == DASH else f"{v} {unit}")}</span>'
@@ -229,7 +229,8 @@ def _question() -> str:
     )
 
 
-def _data(seed_dir: Path, params: dict[str, Param]) -> str:
+def _data(seed_dir: Path, params: dict[str, Param], scenarios: dict) -> str:
+    """Data section; `scenarios` is `weather.scenarios` of the config (kind: synthetic/replay)."""
     ship = load_ship(seed_dir)
     ship_line = text.SHIP.format(
         name=escape(ship.name),
@@ -244,7 +245,17 @@ def _data(seed_dir: Path, params: dict[str, Param]) -> str:
         escape(text.PORT_NAMES.get(c.port_id, names.get(c.port_id, c.port_id)))
         for c in load_itinerary(seed_dir)
     )
-    sources = text.SOURCES.format(scenarios=escape(" ; ".join(SCENARIO_LABELS.values())))
+    kinds = {k: v.get("kind") for k, v in scenarios.items()}
+
+    def labels(synthetic: bool) -> str:
+        names = [
+            escape(label)
+            for key, label in SCENARIO_LABELS.items()
+            if key in kinds and (kinds[key] == "synthetic") == synthetic
+        ]
+        return " ; ".join(names) or DASH
+
+    sources = text.SOURCES.format(synthetic=labels(True), replays=labels(False))
     energy = text.ENERGY.format(
         params=" · ".join(_param(params, name, label, " = ") for name, label in text.ENERGY_PARAMS)
     )
@@ -325,25 +336,35 @@ def _references() -> str:
 def build_poster(exp_dir: Path, out_dir: Path, cfg: dict, seed_dir: Path = SEED_DIR) -> Path:
     """Write the A0 poster to `out_dir/poster.html` and return its path.
 
-    `cfg` is the `poster:` section of conf/config.yaml (title, subtitle, author, affiliation,
-    date, supervisor); a whole config with a `poster` key is accepted too.
+    `cfg` is the whole conf/config.yaml: its `poster:` section (title, subtitle, author,
+    affiliation, date, supervisor), `experiments.storm_h_max_m` (E3/E6 storm threshold) and
+    `weather.scenarios` (which scenarios are Open-Meteo replays). A bare `poster:` section is
+    accepted too; the values it lacks print as « — ».
 
     Raises:
         PosterInputError: if an experiment CSV or one of the five figure JSON files is missing.
     """
     exp_dir, out_dir = Path(exp_dir), Path(out_dir)
-    cfg = cfg.get("poster", cfg)
-    nums = poster_numbers(exp_dir)
+    full = cfg if "poster" in cfg else {"poster": cfg}
+    cfg = full["poster"]
+    params = load_parameters(seed_dir)
+    nums = poster_numbers(exp_dir, h_safe_m=params["h_safe_m"].value)
     for key in FIGURES:
         if not (exp_dir / f"{key}.json").exists():
             raise _missing(exp_dir / f"{key}.json")
     vals = _values(nums)
-    params = load_parameters(seed_dir)
+    storm = full.get("experiments", {}).get("storm_h_max_m")
+    vals["storm_h_max"] = text.STORM_H_MAX.format(
+        value=DASH if storm is None else f"{_short(float(storm), min_decimals=1)} m"
+    )
+    vals["h_safe"] = _param(params, "h_safe_m", "H<sup>safe</sup>", "\u00a0=\u00a0")
+    vals["e3_safe_status"] = text.SAFE_STATUS.get(nums["e3_published_at_h_safe"], DASH)
+    scenarios = full.get("weather", {}).get("scenarios", {})
     boxes = {m.key: m for m in text.MODELS}
 
     blocks: dict[str, Callable[[], str]] = {
         "question": _question,
-        "data": lambda: _data(seed_dir, params),
+        "data": lambda: _data(seed_dir, params, scenarios),
         "models": lambda: f"<h2>{text.HEADINGS['models']}</h2>",
         "results": lambda: f"<h2>{text.HEADINGS['results']}</h2>",
         "table": lambda: _table(vals),

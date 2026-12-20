@@ -58,9 +58,9 @@ SOURCES = (
     "<b>Sources</b> : navire — Bureau Veritas, Wikipedia (BV Fleet), CruiseMapper ; horaires — "
     "Cruisebound ; distances — NGA Pub. 151 ; ports — MedCruise, Global Ports Holding, "
     "CruiseMapper ; réglementation — textes OMI, UE, France, Espagne, Italie ; côtes — Natural "
-    "Earth ; aires marines italiennes — OpenStreetMap. <b>Météo figée</b> (Open-Meteo) : "
-    "{scenarios} ; champs historiques rejoués aux dates de la croisière "
-    '<span class="tag">[H]</span>.'
+    "Earth ; aires marines italiennes — OpenStreetMap. <b>Météo figée</b> : {synthetic} ; "
+    "champs historiques Open-Meteo rejoués aux dates de la croisière "
+    '<span class="tag">[H]</span> : {replays}.'
 )
 ENERGY = (
     "<b>Modèle énergétique</b> (diesel-électrique) : aucune consommation publique "
@@ -119,6 +119,7 @@ MODELS: tuple[ModelBox, ...] = (
             ("w_safe_kn", "W<sup>safe</sup>", " = "),
             ("h_comf_m", "H<sup>comf</sup>", " = "),
             ("kappa_wave_per_m2", "κ", " = "),
+            ("lambda_comf_eur_per_h", "λ<sub>C</sub>", " = "),
         ),
     ),
     ModelBox(
@@ -219,8 +220,8 @@ CAPTIONS: dict[str, str] = {
         "en €/h."
     ),
     "e3_routes": (
-        "Carte — E3, tempête (Mistral rejoué) : route publiée et route de la mesure retenue "
-        "{e3_measure}."
+        "Carte — E3, tempête (Mistral rejoué) au seuil de sensibilité {storm_h_max} : route "
+        "publiée et route de la mesure retenue {e3_measure}."
     ),
     "e2_bracket_calm": (
         "Encadrement — E2, scénario calme : écart à OPT du PL (J tangentes) et du DAG (pas Δ)."
@@ -230,6 +231,10 @@ CAPTIONS: dict[str, str] = {
         "interdite IT_MPA en rouge."
     ),
 }
+STORM_H_MAX = (
+    'H<sub>max</sub>\u00a0=\u00a0<span class="n">{value}</span> <span class="tag">[H]</span>'
+)
+SAFE_STATUS: dict[str, str] = {"faisable": "<b>faisable</b>", "infaisable": "<b>infaisable</b>"}
 SHAPE_TRIANGLE = "un triangle"
 SHAPE_POLYGON = "un polygone à {n} sommets"
 SHAPE_UNKNOWN = "un polygone"
@@ -275,7 +280,9 @@ RESULTS: tuple[ResultRow, ...] = (
     ResultRow(
         "E3",
         "Tempête (Mistral rejoué)",
-        "Mesure retenue : {e3_measure} ; Hs max {e3_hs_max_u}, retard max {e3_delay_max_u}.",
+        "Tempête déclenchée au seuil de sensibilité {storm_h_max} ; à {h_safe}, itinéraire "
+        "publié sans mesure : {e3_safe_status}. Mesure retenue : {e3_measure} ; Hs max "
+        "{e3_hs_max_u}, retard max {e3_delay_max_u}.",
         "valeur de la prise en compte de la météo <b>dans ce scénario</b>",
     ),
     ResultRow(
@@ -289,14 +296,16 @@ RESULTS: tuple[ResultRow, ...] = (
         "E5",
         "Ablation du contexte (KG)",
         "Sans zones : {e5_violations} legs en zone interdite, {e5_net_alerts} alertes "
-        "manquées nettes ; φ uniforme : erreur ETS {e5_ets_error} ; sans filtre portuaire : "
-        "{e5_incompatible} choix incompatibles.",
+        "manquées nettes ; φ uniforme : erreur d'estimation ETS {e5_ets_error}, mais regret de "
+        "décision {e5_ets_regret} ; sans filtre portuaire : {e5_incompatible} choix "
+        "incompatibles.",
         "valeur du <b>contexte</b> (pas du SGBD)",
     ),
     ResultRow(
         "E6",
         "Sensibilité",
-        "τ de Kendall minimal du classement M3 : {e6_tau_min} ({e6_rows} lignes, base comprise).",
+        "τ de Kendall minimal du classement M3 (tempête au seuil {storm_h_max}) : "
+        "{e6_tau_min} ({e6_rows} lignes, base comprise).",
         "robustesse des recommandations",
     ),
 )

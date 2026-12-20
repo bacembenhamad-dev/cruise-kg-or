@@ -485,7 +485,7 @@ Every figure is also written as Plotly JSON (`e<N>_<key>.json`); the poster rest
 - `make poster` runs in Docker with no Neo4j. It reads the experiment CSV and JSON files in `outputs/experiments/` and the seed files, and writes `outputs/poster/poster.html`: one French A0 portrait page, about 5.2 MB, with plotly.js inlined once and no network request. Every number on it comes from those files at build time. A missing input stops the build with one line naming the file and exit code 1.
 - `make poster-pdf` prints that page to `outputs/poster/poster.pdf` with the host's Microsoft Edge in headless mode (`--print-to-pdf`). Edge uses its own profile, `outputs/poster/.edge-profile`, so an Edge window the user already has open does not get in the way. Run from Git Bash, `msedge.exe` can return before the file exists, so the recipe waits until the PDF is written and its size stops changing.
 
-Check on 2026-12-20, with 7 of the user's Edge processes running (still 7 afterwards, and no headless process left): the PDF has 1 page of 2383.9 × 3370.1 pt (A0), its fonts are embedded (Segoe UI, Cambria Math, Consolas), and a 15 dpi render shows the five figures with nothing cut off.
+Check on 2026-12-20, with Edge already running (its processes unchanged afterwards, and no headless process left): the PDF has 1 page of 2383.9 × 3370.1 pt (A0), its fonts are embedded (Segoe UI, Cambria Math, Consolas), and a 15 dpi render shows the five figures with nothing cut off.
 
 ## Deviations from the spec table
 

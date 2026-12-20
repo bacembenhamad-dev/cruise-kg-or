@@ -5,6 +5,7 @@ import plotly.graph_objects as go
 import pytest
 from plotly.offline import get_plotlyjs
 
+from cruise.data.seed_files import SEED_DIR, load_parameters
 from cruise.poster import PosterInputError, build_poster, fr_num, poster_numbers
 from cruise.poster.__main__ import main
 from cruise.poster.build import FIGURES, figure_div
@@ -28,6 +29,20 @@ HEADINGS = [
     "Références et sources",
 ]
 NAN = float("nan")
+SCENARIOS = {
+    "calm": {"kind": "synthetic"},
+    "jul_2025": {"kind": "replay"},
+    "mistral_2025_03": {"kind": "replay"},
+}
+
+
+def _full_cfg(storm_h_max_m: float) -> dict:
+    """Whole-config shape, as `python -m cruise.poster` passes it."""
+    return {
+        "poster": CFG,
+        "experiments": {"storm_h_max_m": storm_h_max_m},
+        "weather": {"scenarios": SCENARIOS},
+    }
 
 
 def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
@@ -78,6 +93,13 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
                 "Erreur de coût (€)": [NAN, 4321.6, -5.0],
                 "Alertes manquées": [1, 0, 11],
                 "Alertes manquées nettes": [1, 0, 2],
+                "Détail": ["substituts incompatibles : A → Z", "regret : 12.5 €", "legs : 3"],
+            }
+        ),
+        "e3_h_max_sweep": pd.DataFrame(
+            {
+                "Hs max autorisée (m)": [5.0, 4.5, 3.0],
+                "Statut": ["faisable", "faisable", "aucune route M1 : passe 1"],
             }
         ),
         "e5_ports": pd.DataFrame(
@@ -120,7 +142,9 @@ def test_poster_numbers_from_csv(tmp_path):
     assert n["e4_total_eua_0"] == "1\u202f000 €" and n["e4_total_eua_150"] == "123\u202f457 €"
     assert (n["e5_violations"], n["e5_net_alerts"]) == ("7", "2")
     assert n["e5_ets_error"] == "4\u202f322 €"
+    assert n["e5_ets_regret"] == "12,50 €"
     assert n["e5_incompatible"] == "2 / 4"
+    assert n["e3_published_at_h_safe"] == "—"  # no H_safe given
     assert n["e6_tau_min"] == "0,86" and n["e6_rows"] == "3"
     assert n["e2_lp2d_vertices"] == "3" and n["e2_lp2d_opt_vertex"] == "oui"
 
@@ -135,6 +159,34 @@ def test_poster_numbers_missing_row_is_dash(tmp_path):
     assert n["e5_violations"] == "—"  # empty cell
     assert n["e5_net_alerts"] == "—"  # column absent (P10-era table)
     assert n["e5_ets_error"] == "—"  # row absent
+    assert n["e5_ets_regret"] == "—"
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("regret : 10.74 €", "10,74 €"),
+        ("regret : -3 €", "\u22123,00 €"),
+        ("regret : 1\u202f234,5 €", "1\u202f234,50 €"),
+        ("autre chose", "—"),
+        (NAN, "—"),
+    ],
+)
+def test_poster_numbers_ets_regret_parsed_from_detail(tmp_path, detail, expected):
+    exp = _write_inputs(tmp_path)
+    summary = pd.DataFrame(
+        {"Ablation": ["φ ETS uniforme"], "Erreur de coût (€)": [1.0], "Détail": [detail]}
+    )
+    summary.to_csv(exp / "e5_summary.csv", index=False)
+    assert poster_numbers(exp)["e5_ets_regret"] == expected
+
+
+@pytest.mark.parametrize(
+    ("h_safe", "expected"), [(5.0, "faisable"), (3.0, "infaisable"), (7.0, "—")]
+)
+def test_poster_numbers_published_plan_at_h_safe(tmp_path, h_safe, expected):
+    exp = _write_inputs(tmp_path)
+    assert poster_numbers(exp, h_safe_m=h_safe)["e3_published_at_h_safe"] == expected
 
 
 def test_build_poster_missing_file_names_it(tmp_path):
@@ -144,9 +196,10 @@ def test_build_poster_missing_file_names_it(tmp_path):
     assert "e2_lp2d.json" in str(err.value) and "make experiments" in str(err.value)
 
 
-def test_poster_numbers_missing_csv_names_it(tmp_path):
-    exp = _write_inputs(tmp_path, skip=("e5_ports.csv",))
-    with pytest.raises(PosterInputError, match="e5_ports.csv.*make experiments"):
+@pytest.mark.parametrize("name", ["e5_ports.csv", "e3_h_max_sweep.csv"])
+def test_poster_numbers_missing_csv_names_it(tmp_path, name):
+    exp = _write_inputs(tmp_path, skip=(name,))
+    with pytest.raises(PosterInputError, match=f"{name}.*make experiments"):
         poster_numbers(exp)
 
 
@@ -219,3 +272,64 @@ def test_figure_div_french_labels(tmp_path):
     html = figure_div(tmp_path, "e2_bracket_calm")
     assert "7,5 min" in html and "7.5 min" not in html
     assert "180,4" in html and "3180.4" not in html
+
+
+def _row_html(html: str, exp: str) -> str:
+    start = html.index(f'<tr><td class="exp">{exp}<span>')
+    return html[start : html.index("</tr>", start)]
+
+
+def _caption(html: str, prefix: str) -> str:
+    start = html.index(f"<figcaption>{prefix}")
+    return html[start : html.index("</figcaption>", start)]
+
+
+@pytest.mark.parametrize(
+    ("h_max", "shown", "absent"), [(3.7, "3,7 m", "4,0 m"), (4.0, "4,0 m", "3,7 m")]
+)
+def test_build_poster_storm_threshold_from_config(tmp_path, h_max, shown, absent):
+    exp = _write_inputs(tmp_path / "exp")
+    html = build_poster(exp, tmp_path / "out", _full_cfg(h_max)).read_text(encoding="utf-8")
+    threshold = (
+        f'H<sub>max</sub>\u00a0=\u00a0<span class="n">{shown}</span> <span class="tag">[H]</span>'
+    )
+    for part in (_row_html(html, "E3"), _caption(html, "Carte — E3"), _row_html(html, "E6")):
+        assert threshold in part and absent not in part
+    e3 = _row_html(html, "E3")
+    h_safe = load_parameters(SEED_DIR)["h_safe_m"].value
+    assert f'H<sup>safe</sup>\u00a0=\u00a0<span class="n">{fr_num(h_safe, 0)} m</span>' in e3
+    assert "itinéraire publié sans mesure : <b>faisable</b>" in e3  # fixture row at 5.0 m
+
+
+def test_build_poster_storm_threshold_missing_is_dash(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    assert 'H<sub>max</sub>\u00a0=\u00a0<span class="n">—</span>' in _row_html(html, "E3")
+
+
+def test_build_poster_ets_regret_next_to_error(tmp_path):
+    exp = _write_inputs(tmp_path / "exp")
+    e5 = _row_html(build_poster(exp, tmp_path / "out", CFG).read_text(encoding="utf-8"), "E5")
+    assert "4\u202f322 €" in e5 and "12,50 €" in e5
+    assert e5.index("4\u202f322 €") < e5.index("12,50 €")
+
+
+def test_build_poster_open_meteo_credits_replays_only(tmp_path):
+    exp = _write_inputs(tmp_path / "exp")
+    html = build_poster(exp, tmp_path / "out", _full_cfg(4.0)).read_text(encoding="utf-8")
+    start = html.index("<b>Sources</b>")
+    sources = html[start : html.index("</p>", start)]
+    open_meteo = sources[sources.index("Open-Meteo") :]
+    assert "Juillet 2025 (rejeu)" in open_meteo and "Mistral" in open_meteo
+    assert "Calme" not in open_meteo and "Calme (synthétique)" in sources
+
+
+def test_build_poster_prints_comfort_weight_from_seed(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    lam = load_parameters(SEED_DIR)["lambda_comf_eur_per_h"]
+    tag = {"verified": "[F]", "calculated": "[C]", "assumed": "[H]"}[lam.status]
+    shown = f"{fr_num(lam.value, 0)} €/h"
+    assert f'λ<sub>C</sub> = <span class="n">{shown}</span> <span class="tag">{tag}</span>' in html
