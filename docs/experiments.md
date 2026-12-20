@@ -205,11 +205,11 @@ Table `bracket` (`e2_bracket.csv`):
 | mistral_2025_03 | DAG | Δ = 15 min | 624543.19 | 17.03 | 0.00 | True |
 | mistral_2025_03 | DAG | Δ = 7.5 min | 624528.18 | 2.01 | 0.00 | True |
 
-**Result: met.** `Encadrement vérifié` is True on all 22 rows. The tangent LP gap to OPT shrinks with J, on `calm` from −4596.60 € (J = 3) to −24.28 € (J = 33), on Mistral from −5850.16 to −27.36 €. The DAG gap falls with Δ to 0.14 € (`calm`) and 2.01 € (Mistral) at 7.5 min, though not at every halving: on `calm` Δ = 60 and 30 min give the same 30.01 €. The `Écart relatif` column is a fraction rounded to two decimals in `e2.md`; in the CSV (rounded here) the largest gaps are −0.00757 (`calm`, J = 3) and −0.00937 (Mistral, J = 3). The `calm` rows equal the E2 table of the README (M2-DAG section, P7), and the Mistral Δ = 15 min gap (17.03 €) equals the one in the P8 entry of `docs/data-quality.md`.
+**Result: met.** `Encadrement vérifié` is True on all 22 rows. The tangent LP gap to OPT shrinks with J, on `calm` from −4596.60 € (J = 3) to −24.28 € (J = 33), on Mistral from −5850.16 to −27.36 €. The DAG gap falls with Δ to 0.14 € (`calm`) and 2.01 € (Mistral) at 7.5 min, though not at every halving: on `calm` Δ = 60 and 30 min give the same 30.01 €. The `Écart relatif` column is a fraction rounded to two decimals in `e2.md`; in the CSV (rounded here) the largest gaps are −0.00757 (`calm`, J = 3) and −0.00937 (Mistral, J = 3). The `calm` rows equal the E2 table of `docs/commands.md` (M2-DAG section, P7), and the Mistral Δ = 15 min gap (17.03 €) equals the one in the P8 entry of `docs/data-quality.md`.
 
 **Conclusion légitime (spec):** « cohérence mathématique des deux méthodes ».
 
-**What E2 does not show.** OPT is optimal for the LP on the fixed point's routes, not for the cruise (M1 is not a global optimum). The slots are static: with per-arc re-flying, the main `make dag` run has a different DAG − LP gap (README, M2-DAG section).
+**What E2 does not show.** OPT is optimal for the LP on the fixed point's routes, not for the cruise (M1 is not a global optimum). The slots are static: with per-arc re-flying, the main `make dag` run has a different DAG − LP gap (`docs/commands.md`, M2-DAG section).
 
 **Figures:** `e2_bracket_calm.html` (**poster: PL/DAG bracketing**), `e2_bracket_mistral_2025_03.html` (gap to OPT per J and Δ).
 
@@ -262,7 +262,7 @@ Table `choice` (`e3_choice.csv`):
 - **Sweep.** At 5.0 and 4.5 m nothing changes (Hs met 4.28 m, 624526.16 €). At 4.2 m the plan keeps Hs to 4.14 m for 1920.76 € more. At 4.0, 3.8 and 3.5 m M1 finds no route MRS → BCN; each row names that leg and the batch goes on. A NoRoute is not a proof of infeasibility: M1 prunes arcs at estimated passage hours (`docs/data-quality.md`, M1 entry).
 - **M3 at 4.0 m.** `STORM_LEG` at BCN, 11 options: 8 `faisable`, 3 `infaisable` (KEEP by the same NoRoute; PMI and the BCN ↔ LGO swap because the inherited slot hours **[H]** would need more than 21.8 kn). The departure delays of 2, 4 and 6 h are feasible (the DAG shift of the hypothesis), with 5, 0 and 2 arcs pruned; both stay reductions prune 23 arcs. Chosen: « Réduire l'escale de BCN de 4 h », 640913.66 € (of which 26928.00 € stay tax), Hs max 3.96 m, 50.53 h above H_comf, 3.25 h max lateness.
 - **Safety.** Every feasible option has Hs max ≤ 4.00 m and every feasible sweep point stays under its cap, so nothing exceeds H_max, a fortiori H_safe = 5 m.
-- The options and the choice are the same as in the P8 `make recover` run (README, M3 section).
+- The options and the choice are the same as in the P8 `make recover` run (`docs/commands.md`, M3 section).
 
 **Conclusion légitime (spec):** « valeur de la prise en compte de la météo **dans ce scénario** ».
 

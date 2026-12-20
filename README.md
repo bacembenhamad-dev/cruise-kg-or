@@ -1,10 +1,87 @@
 # cruise-kg-or
 
-**Goal:** Decision support for the navigation of one cruise ship (MSC Meraviglia, real 7-night Western Mediterranean itinerary of 2026-07-20) — a Neo4j knowledge graph of ship, ports, regulations and weather feeding operations-research models (shortest paths, linear programming with duality, multi-objective ε-constraint), shown in a Streamlit dashboard.
-**Context:** ESSAI 2nd year, *Recherche opérationnelle* project (due 2026-12-30) and portfolio piece.
-**Type:** data-pipeline + optimisation + dashboard
-**Status:** P0–P10 done (data, knowledge graph, M1, M2-PL, hand simplex, Pareto, M2-DAG, M3, dashboard, experiments E0–E6); P11 poster next
-**Started:** 2026-11-27
+Decision support for the navigation of one cruise ship. A Neo4j knowledge graph of the ship, its ports, the regulations and the weather feeds operations-research models: weather routing by shortest path, schedule and speed by linear programming with duality and by a time-graph shortest path, ε-constraint Pareto fronts, and schedule recovery.
+It runs on one real itinerary, the 7-night Western Mediterranean cruise of MSC Meraviglia from Marseille on 2026-07-20, and is shown in a French Streamlit dashboard, seven validation experiments and an A0 poster.
+Everything runs in Docker. ESSAI (2nd year) *Recherche opérationnelle* project by Bacem Ben Hamad, due 2026-12-30, also a portfolio piece.
+
+**Status:** P0–P11 done (data, knowledge graph, M0–M3, hand simplex, Pareto, dashboard, experiments E0–E6, poster).
+
+## Problem
+
+A cruise ship is sold on a fixed commercial itinerary: the order of the calls and their published hours do not change. Before and during the voyage the operator still has to decide:
+
+- which **route** to follow between two ports, given the weather and the regulated zones;
+- at what **hour** to arrive and leave inside the port slots, and therefore at what **speed** to sail each leg;
+- and, when something goes wrong (a storm, a closed port, a data conflict), which **recovery measure** to apply: delay, shorten, skip or substitute a call.
+
+These decisions trade cost (fuel plus EU ETS carbon), safety (hard constraints), comfort and time ashore. Since 2025 the Mediterranean is a SOx emission control area and shipping is inside the EU ETS (100 % of 2026 emissions are surrendered), so the marginal cost of a knot has changed.
+
+## Research question
+
+> To what extent does coupling a maritime knowledge graph (ship, ports, regulations, weather) with the operations-research methods of the course (shortest paths, and linear programming with duality) improve a cruise ship's navigation decisions on a real 7-night cruise in the Western Mediterranean, compared with the published plan and with an optimisation that has no context?
+
+The first comparison is experiment E1 (published plan against the M2 plan), the second is E5 (the same pipeline with parts of the graph's context removed).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    S["seed/<br/>ship, ports, regulations,<br/>sources, parameters"] -->|make seed| KG[("Neo4j<br/>knowledge graph")]
+    W["frozen weather<br/>snapshots"] --> M1
+    KG -->|"Cypher queries (Q1–Q11)"| M1
+    subgraph OR["Operations-research models"]
+        M0["M0 Floyd<br/>distance checks"] --> M1["M1 Moore-Dijkstra<br/>weather routing"]
+        M1 <-->|fixed point| M2["M2-PL schedule LP<br/>duals, ε-constraint"]
+        M2 <-->|"bracketing PL ≤ OPT ≤ DAG"| DAG["M2-DAG<br/>ranks, Bellman-Ford"]
+        DAG --> M3["M3 recovery<br/>option enumeration"]
+    end
+    OR -->|saved runs| KG
+    OR --> D["Streamlit dashboard<br/>6 pages, French"]
+    OR --> E["Experiments E0–E6<br/>CSV, figures"]
+    E --> P["A0 poster<br/>HTML and PDF"]
+```
+
+The knowledge graph gives the models the ports compatible with the ship (and flags the contradictory draft at La Goulette), the ETS coverage of each leg, the zones to avoid, the recovery measures of each situation and the provenance of every parameter. The models write their runs back to it for comparison. The decomposition into M1 then M2, repeated to a fixed point, is exact for each sub-problem but guarantees no global optimum.
+
+## Models
+
+Formulations, parameters and the differences from the design spec are in [`docs/model.md`](docs/model.md).
+
+| Model | Course chapter | Method | Module | Formulation |
+|---|---|---|---|---|
+| M0 | Ch8 | Floyd-Warshall on the published distances: triangle-inequality alerts | `src/cruise/models/floyd.py` | [M0](docs/model.md#m0-floyd-warshall) |
+| M1 | Ch7 | Moore-Dijkstra on a sea graph, arcs pruned by Hs, wind and no-go zones, weights at the estimated passage hours | `src/cruise/models/dijkstra.py`, `routing.py` | [M1](docs/model.md#m1-moore-dijkstra-weather-routing) |
+| M2-PL | Ch1–Ch6 | Schedule and speeds as an LP: 12 tangents of the convex fuel curve plus refinement, HiGHS, dual prices; a hand tableau simplex checks it | `src/cruise/models/m2_lp.py`, `simplex.py` | [M2-PL](docs/model.md#m2-pl-schedule-linear-program) |
+| M2-DAG | Ch7, Ch8 | Shortest path by ranks on a (call, hour) graph, Δ = 15 min, negative stay arcs, Bellman-Ford as a check | `src/cruise/models/m2_dag.py`, `ranks.py` | [M2-DAG](docs/model.md#m2-dag-time-graph-shortest-path) |
+| ε-constraint | Ch5 | Cost against hours ashore, one LP per ε; the dual is the slope of the Pareto front | `src/cruise/models/pareto.py` | [ε-constraint](docs/model.md#epsilon-constraint-pareto-front) |
+| M3 | Ch1 | Exact enumeration of recovery options built from the graph's measures, evaluated by M1 and M2-DAG, lexicographic choice | `src/cruise/models/recovery.py`, `recover.py` | [M3](docs/model.md#m3-recovery) |
+
+## Results
+
+Experiments E0–E6 of the spec, rerun by `make experiments`. Every number below is measured and is copied from [`docs/experiments.md`](docs/experiments.md), which has the tables, the hypotheses and what each experiment does not show. They hold under the model's assumptions (fuel model calibrated without manufacturer data, replayed weather, company-policy thresholds), not against the real ship. **[H]** marks an assumed value.
+
+- **[E0 Calibration](docs/experiments.md#e0--calibration):** the six itinerary legs lie inside ±8 % of NGA Pub. 151 on the sea graph (ratios 0.99 to 1.05); calm fuel is 116.32 t/day at 15 kn and 231.90 t/day at 21.8 kn, within 0.28 % of the spec's plausibility figures. That fuel check is circular: the model is plausible, not validated.
+- **[E1 Published against optimised](docs/experiments.md#e1--published-vs-optimised):** on `calm` the M2 plan costs 607529.43 € against 613141.24 € published, **−0.92 %** (−0.89 % on `jul_2025` and on `mistral_2025_03`), below the 1–3.5 % of the literature. Time moves between legs and hours ashore stay at 49.00. The published plans stay within the limits at their published hours in all three scenarios (Hs max 4.28 m on Mistral, against H_safe = 5 m **[H]**). Pareto front on `calm`: from 49 to 59 h ashore the cost rises from 607529.43 to 665172.50 € and the dual slope from 3180.39 to 10955.10 €/h.
+- **[E2 Bracketing](docs/experiments.md#e2--bracketing-pl--opt--dag):** PL ≤ OPT ≤ DAG holds on all 22 rows. On `calm` the tangent LP is 4596.60 € under OPT at J = 3 and 24.28 € under at J = 33; the DAG is 0.14 € over at Δ = 7.5 min. In the two-leg slice around La Goulette the admissible region is a triangle and the M2 optimum, (37.00, 14.14) h at 607529.43 €, is one of its vertices.
+- **[E3 Storm](docs/experiments.md#e3--storm-mistral-replay):** the Mistral replay creates a storm situation only at the sensitivity threshold H_max = 4.0 m **[H]**, which is not a company limit. At the default H_safe = 5 m the published plan stays feasible (published Hs max 4.28 m). At 4.0 m M1 finds no route Marseille → Barcelona at the published hours and M3 enumerates 11 options, 8 feasible and 3 not; it keeps the itinerary by shortening the Barcelona stay by 4 h, at 640913.66 € with Hs max 3.96 m.
+- **[E4 Regulation](docs/experiments.md#e4--regulation):** from 0 to 150 €/t of EUA the `calm` ETS cost rises from 0.00 to 231094.85 €. The speed effect is small and only partly the one predicted: LGO → PMO (50 % ETS) speeds up from 14.11 to 14.33 kn while BCN → LGO stays at 13.09 kn. The 2024 phase-in gives an ETS cost of 55471.48 € against 138668.98 € in 2026.
+- **[E5 Ablation of the KG context](docs/experiments.md#e5--ablation-of-the-kg-context):** without the zones, 3 legs cross the no-go zone (LGO → PMO, PMO → NAP, NAP → LIV). With a uniform ETS share the plan's ETS cost is misestimated by 37057.14 €, but the decision regret is only ≈ 10.74 €: the error is in the estimate, hardly in the decision. Without the port filter M3 picks an incompatible substitute (VFR) for the Barcelona closure, 1 of the 5 closures tried.
+- **[E6 Sensitivity](docs/experiments.md#e6--sensitivity):** the ranking of the M3 storm options does not move: Kendall τ = 1.00 on all 9 rows (the base and 8 perturbations of k, SFOC, P_h and n). The M2 gain ranges from −0.60 % to −1.15 %.
+
+## Dashboard
+
+A French Streamlit dashboard (`make app`, http://localhost:8501) over the same code the CLI runs. The sidebar holds the weather scenario, the maximum Hs allowed and the scrubber mode; every KPI carries a badge `vérifié`, `calculé` or `hypothèse`.
+
+| Page | What it shows |
+|---|---|
+| Fiche navire | Ship facts, the energy model, the draft warning for La Goulette |
+| Carte & itinéraire | Published and M2 routes on an offline map, the Hs field, the legs and calls tables |
+| Optimisation & Pareto | Published plan against M2 plan, EUA and shore-value sliders, the saved ε fronts |
+| Scénarios comparés | Two saved runs side by side |
+| Alertes & conformité | Zone alerts and the M3 options for the situations that arise |
+| Méthode & sources | The equations, the parameter table, the limits, a provenance lookup |
+
+Screenshots of the demo path will be added here. The 5-minute live demo script (in French) is [`docs/demo.md`](docs/demo.md).
 
 ## Quickstart
 Everything runs in Docker; only Docker Desktop and GNU make are needed on the host.
@@ -17,9 +94,46 @@ make test              # unit tests
 make test-int          # integration tests against Neo4j
 make seed              # load seed/ into the graph
 make app               # dashboard: http://localhost:8501
+make experiments       # E0–E6 into outputs/experiments/ (about 2 minutes)
+make poster            # A0 poster HTML into outputs/poster/ (after make experiments)
+make poster-pdf        # poster PDF with the host's Microsoft Edge (after make poster)
 ```
 
 Neo4j Browser: http://localhost:7474 (user `neo4j`, password from `.env`).
+
+- `make test-int` wipes the graph (Neo4j Community has a single user database). `make seed` rebuilds everything derived from `seed/` and keeps saved runs, which live only in the graph, but `make test-int` deletes them for good.
+- Host Python virtualenvs are blocked by Windows App Control on the author's machine, so never `uv run` on the host.
+
+## Commands
+
+[`docs/commands.md`](docs/commands.md) lists every `make` target with its options, and keeps the notes of each phase: Pareto and saved runs, the hand simplex, M2-DAG, M3 recovery, the dashboard, the experiments and the poster. For instance `make route SCENARIO=mistral_2025_03`, `make schedule SCENARIO=calm`, `make pareto SCENARIO=calm ARGS="--comfort --save"`, `make dag SCENARIO=calm` and `make recover SCENARIO=mistral_2025_03 ARGS="--h-max 4.0"`.
+
+## Limitations
+
+- **No global optimum.** The problem is decomposed (routes by M1, then hours and speeds by M2, repeated to a fixed point). Each sub-problem is solved exactly, the whole is not, and a `NoRoute` from M1 is not a proof of infeasibility.
+- **Fuel model without manufacturer data.** No consumption figure is public for the ship; the model is calibrated on the pod power and on measurements of a Voyager-class diesel-electric ship. Results are best read in relative terms, and E6 shows the M2 gain moving between −0.60 % and −1.15 %.
+- **Replayed weather.** The scenarios are frozen 2025 fields shifted onto the 2026 timeline (and one synthetic calm scenario), never the weather of the cruise.
+- **Thresholds are assumptions.** H_safe = 5 m, H_comf = 2.5 m and the 45 kn wind limit are company-policy values **[H]**; no regulation fixes an Hs limit. The scrubber type, the port closures and the Barcelona tax column assignment are also assumed or inferred.
+- **Modest gains expected.** The literature reports 1–3.5 % from speed optimisation on a fixed schedule, and this project measures −0.92 %.
+
+**Directions:** a unified space-time model (Wang, Mao & Eriksson 2019), calibration on AIS data, the ship's response operators for real comfort, shore power and FuelEU at fleet level.
+
+## Data and attribution
+Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*.
+
+- **Weather:** Weather data by Open-Meteo.com (CC BY 4.0, https://open-meteo.com/en/licence); waves Météo-France MFWAM (`meteofrance_wave`), wind ECMWF IFS (`ecmwf_ifs`). Frozen 2025 replays in `scenarios/weather/`, not observed weather of the 2026 cruise.
+- **Land and coastline:** Natural Earth 1:10m (public domain), `seed/geo/land_wmed.geojson` and `seed/geo/france_wmed.geojson`.
+- **Italian marine protected areas:** `seed/geo/it_mpa_osm.geojson`, © OpenStreetMap contributors (ODbL).
+
+## Documentation
+
+- [Design spec](docs/superpowers/specs/2026-11-27-cruise-dss-design.md) (in French): research, regulations, model design, validation plan.
+- [`docs/model.md`](docs/model.md): the formulations as implemented.
+- [`docs/references.md`](docs/references.md): the literature, with DOIs.
+- [`docs/experiments.md`](docs/experiments.md): experiments E0–E6, measured values and what they do not show.
+- [`docs/data-quality.md`](docs/data-quality.md): the data and model checks of each phase.
+- [`docs/demo.md`](docs/demo.md): the 5-minute live demo script (in French).
+- [`docs/commands.md`](docs/commands.md): every command and the notes of each phase.
 
 ## Layout
 ```
@@ -31,242 +145,3 @@ tests/integration→ tests against the Neo4j container
 docker/          → Dockerfile (base/dev/app stages) + docker-compose.yml (neo4j, dev, app)
 docs/            → design spec and implementation plans
 ```
-
-## Commands
-| Command | What it does |
-|---------|--------------|
-| `make build` | Build the dev image |
-| `make up` / `make down` | Start / stop Neo4j (data volume kept) |
-| `make lock` | Refresh `uv.lock` inside the container |
-| `make lint` / `make format` | ruff check + format check / autofix |
-| `make test` / `make test-int` | Unit / integration tests |
-| `make seed` | Load the seed data into Neo4j |
-| `make route SCENARIO=<id> ARGS="--map-hour 9"` | Routage météo (M1), after `make up` and `make seed` (Q2 ETS factors and Q8 zones come from Neo4j): routes of the itinerary on a frozen scenario, run header + table + `outputs/m1_<id>[_hmax<M>][_<egcs>].csv`; `--h-max M` caps Hs (ε₃), `--egcs` (hybrid or open_loop), `--map-hour H` writes the Hs map with the M1 routes (rejeu des champs 2025, pas la météo de la croisière). M1 is a fixed point of static-weight Dijkstra passes, not a time-dependent optimum (*pas d'optimum global garanti*, spec §3); a NoRoute is not a proof of infeasibility |
-| `make schedule SCENARIO=<id> ARGS="--h-max 4.2 --egcs open_loop"` | Horaire M2-PL, after `make up` and `make seed` (Q2, Q8, Q9 from Neo4j): M1 routes and the LP schedule (fixed point), run header + legs, calls, totals and value-of-hour tables + `outputs/m2_<id>[_hmax<M>][_<egcs>]_{legs,calls,totals,duals}.csv`; NoRoute and "aucun horaire ne respecte les fenêtres" exit 1 and are results, not proofs; `--save` stores the run in the graph (see P6) |
-| `make pareto SCENARIO=<id> ARGS="--comfort --save"` | Pareto fronts (P6), after `make up` and `make seed`: the M2 base plan, then the ε front of total cost vs hours ashore and, with `--comfort`, the comfort front of total cost vs allowed maximum Hs + `outputs/pareto_<id>[_hmax<M>][_<egcs>]_{front,comfort}.csv`; `--points N` sets the ε points (default `pareto.points`), `--save` stores every point in the graph |
-| `make simplex SCENARIO=<id>` | Hand simplex vs HiGHS (P5b), after `make up` and `make seed`: the Série 1 LPs (Q10, Q11, Q21) and the M2 LP of the scenario, z, gap, pivots and ms of each solver, the Q21 cycle line and strong duality + `outputs/simplex_<id>[_hmax<M>][_<egcs>].csv`; HiGHS stays the solver |
-| `make dag SCENARIO=<id> ARGS="--step-min 15 --w 0 --window-tol 1"` | Horaire M2-DAG (P7), after `make up` and `make seed` (Q2, Q8, Q9 and Q10 stay taxes from Neo4j): the M1 ↔ M2 fixed point, then the shortest path (rank algorithm) on the (node, hour) graph against the LP, ranks vs Bellman-Ford and the E2 bracketing + `outputs/dag_<id>[_w<W>][_tol<T>][_step<S>]_{schedule,bracket}.csv`; `--step-min` is the grid step in minutes (default `dag.step_min`, 15), `--w` the value of an hour ashore in EUR/h (**[H]**, default `shore_value_eur_per_h` = 0), `--window-tol` the half-width of the arrival and departure windows in hours (default the parameter `window_tol_h`, 1 h), plus `--h-max` and `--egcs` as for `make schedule`; exits 1 on a NoRoute or "aucun horaire" (`ScheduleInfeasible`: no safe slot, no path), on a chosen schedule that breaks H_max / W_max at its real speeds, on "Rangs ≠ Bellman-Ford" or on a violated bracket |
-| `make recover SCENARIO=<id> ARGS="--closed BCN --situation DRAFT_CONFLICT --h-max 4.0"` | Reprise de planning M3 (P8), after `make up` and `make seed` (Q1, Q6, Q11 from Neo4j; reads the graph, writes no run): detects the situations, then for each solved situation prints the option table and the lexicographic choice + `outputs/recover_<id>[_hmax<M>][_<egcs>]_<SITUATION>_<PORT>_{options,schedule}.csv`; `--closed P [P ...]` declares closed ports (scenario input **[H]**), `--situation S [S ...]` sets the situations to solve (default `STORM_LEG PORT_CLOSED`; `DRAFT_CONFLICT` is solved only when listed), plus `--h-max`, `--egcs`, `--step-min`, `--w` as for `make dag`; exit 0 when the run completes (even if no option is feasible), 1 on a weather snapshot error, 2 on a bad `--closed`. See "M3" below |
-| `make compare ARGS="<run_a> <run_b>"` | Two saved runs side by side (parameters, totals, legs, value of an hour); `ARGS=--list` lists the saved runs |
-| `make experiments [EXP="E0 E2"]` | Validation experiments E0–E6 (P10), after `make up` and `make seed`; reads the graph, writes no run: per experiment `outputs/experiments/e<N>.md`, a CSV per table and an offline HTML per figure. `EXP` runs a subset (only its files are rewritten); an unknown name exits 2; Neo4j down, a refused password or an empty graph exits 1 before any experiment; a model failure escaping an experiment exits 1 after the others ran. See "Experiments (P10)" below |
-| `make shell` | Bash inside the dev container |
-
-## P6 — Pareto & saved runs
-```bash
-make seed
-make pareto SCENARIO=calm ARGS="--comfort --save"
-make pareto SCENARIO=mistral_2025_03 ARGS="--comfort --save"
-make compare ARGS="--list"
-make compare ARGS="MSC-MERAVIGLIA-2026-07-20:optimised:m2_calm MSC-MERAVIGLIA-2026-07-20:optimised:m2_mistral_2025_03"
-```
-
-- **ε front:** one M2-PL solve per ε, from the base plan's hours ashore to the maximum the windows allow, on the base plan's routes re-timed (not re-routed) to each point, with the dual slope in EUR per extra hour ashore.
-- **Comfort front (`--comfort`):** the full M1 ↔ M2 fixed point at each allowed maximum Hs of `pareto.comfort_h_max_m` (5.0, 4.5, 4.0, 3.5 m, an assumed company policy), where a value with no M1 route is reported in its row instead of stopping the run.
-- **Saved runs:** `--save` (on `make pareto` or `make schedule`) stores each run in the knowledge graph as a runtime `Route {run: true}` with its legs: front points as `<itinerary>:pareto:m2_<id>:epsNN.NN`, comfort plans as `<itinerary>:optimised:m2_<id>[_hmax<H>][_<egcs>]`, with no `_hmax` suffix at H = H_safe (so `--h-max 5 --save` gives `m2_<id>_hmax5`, and the comfort plan at H_safe is the one `make schedule` saves without `--h-max`). The graph is the only store of saved runs: `make seed` keeps them, `make test-int` wipes them.
-- Measured fronts and the calm vs Mistral comparison: `docs/data-quality.md`.
-
-## Hand simplex (P5b)
-```bash
-make simplex SCENARIO=calm
-make simplex SCENARIO=mistral_2025_03
-```
-
-A hand-written two-phase tableau simplex (`cruise.models.simplex`, Bland's rule) solves the Série 1 LPs Q10, Q11 and Q21 and the M2 schedule LP of a scenario, and `make simplex` prints it against HiGHS: z on both sides, the gap, the pivots of each phase, the time of each solver in ms and the status. It also prints the Q21 cycle (Beale 1955) that the largest-coefficient rule makes and Bland's rule avoids, and strong duality on the M2 LP (b·y against z). The table is written to `outputs/simplex_<id>.csv` (git-ignored).
-
-Measured on 2026-12-16 (hybrid scrubber, H_max = 5 m):
-
-| Programme | z HiGHS | z maison | Écart | Pivots I / II | HiGHS (ms) | maison (ms) |
-|---|---|---|---|---|---|---|
-| Série 1, Q10 (max) | 90.00 | 90.00 | 1.42e-14 | 0 / 2 | 1.2 | 0.3 |
-| Série 1, Q11 (max) | 24.00 | 24.00 | 0.00e+00 | 0 / 2 | 1.1 | 0.2 |
-| Série 1, Q21 (max) | 0.05 | 0.05 | 3.47e-17 | 0 / 6 | 1.2 | 0.3 |
-| M2 `calm` (min, EUR) | 607529.43 | 607529.43 | 8.31e-05 | 204 / 27 | 1.8 | 20.4 |
-| M2 `mistral_2025_03` (min, EUR) | 624526.16 | 624526.16 | 5.07e-05 | 207 / 27 | 1.9 | 20.2 |
-
-(The Q10, Q11 and Q21 rows are from the `calm` run; the `mistral_2025_03` run printed the same values for them, and times within 0.1 ms.) Beale line: `Série 1, Q21 (Beale 1955), règle du plus grand coefficient : le simplexe cycle : la base du pivot 0 revient au pivot 6`. Strong duality on the M2 LP: b·y = z to 1.71e-07 EUR (`calm`) and 1.76e-07 EUR (`mistral_2025_03`).
-
-On the cruise LP the check confirms the optimal value and strong duality, not the per-row duals: the LP is dual-degenerate, so the hand simplex ends at a different optimal dual than HiGHS (marginals differ by up to 983.74 on `calm` and 1564.49 on `mistral_2025_03`, measured in `docs/data-quality.md`, hand simplex entry; see also the P5 entry on solver-dependent window-row duals). `make simplex` exits 1 if a row disagrees with HiGHS.
-
-HiGHS stays the pipeline's solver: the hand simplex only checks it, it is not used by `make schedule`, `make pareto` or the saved runs.
-
-## M2-DAG (P7)
-```bash
-make dag SCENARIO=calm
-make dag SCENARIO=mistral_2025_03
-make dag SCENARIO=calm ARGS="--w 5000"          # negative arcs (w is an assumption)
-make dag SCENARIO=calm ARGS="--window-tol 2"    # the Barcelona tax step
-```
-
-**The graph.** Nodes are (call, hour): each call's arrival and departure windows are cut into grids of step Δ (15 min by default; D_0 and the final arrival are single nodes). A sail arc goes from a departure slot to an arrival slot of the next call with the cost of the leg flown in that time; a stay arc goes from an arrival slot to a departure slot with the berth cost of the stay, minus `w` per hour ashore, plus the Barcelona cruise tax. The graph is acyclic by construction, so the shortest path is found by the rank algorithm (Ch7), in one pass over the nodes in rank order, and the result is checked against Bellman-Ford. With no tax and static slots the path length is exactly the M2 objective, which is what lets E2 bracket the optimum: tangent LPs below, DAG grids above.
-
-**Deviation from the spec (D3).** The spec says "M1 relancé par créneau". Re-routing at every slot is too slow (a `make route` of the 6 legs took 6.3 s wall on 2026-12-17, a bare container start 1.1 s, so about 46 re-routings would miss the < 2 s demo target), so the path of each leg stays the one of the M1 ↔ M2 fixed point and is re-timed at each departure slot (weather and limits re-read at that hour, a slot that breaks H_max / W_max is pruned). D_0 (Marseille) is fixed by the itinerary, so leg 1 has a single departure slot. Since P8 each sail arc (departure slot τ, arrival slot τ′) is re-flown at its own speed nm / (τ′ − τ) and pruned if that breaks H_max / W_max, so no arc the path can pick is unsafe (the line `Arcs élagués (H_max / W_max) par leg` counts the pruned arcs). The chosen schedule is still re-checked at its real speeds, and `make dag` exits 1 (French message naming the legs) if that fails. Before P8 slots were pruned at the fixed-point speed only (see the P7 entry of `docs/data-quality.md` and its pointer to the P8 entry). `--w` re-solves the DAG on the w = 0 fixed point (routes are not re-flown at the new hours), so the printed "Point fixe … convergé" line describes the w = 0 plan.
-
-**Barcelona tax.** Read from the graph (Q10): 6 EUR/pax for a stay of at most 12 h, 4 EUR/pax above. The column assignment (≤ 12 h → 6, > 12 h → 4) is inferred from the source row `BOE_2026_6642` (`confidence: medium` in `seed/regulations.yaml`), not read from a published tariff table. Passengers: 4 488 (double-occupancy berths of `BV_MERAVIGLIA`, **[H]**). With the default ±1 h windows the Barcelona stay is at most 12 h, so the tax is a constant 6 EUR/pax, but the longest possible Barcelona stay is exactly 12.0 h there, on the threshold, so the inclusive reading of "≤ 12 h" (itself inferred) decides between 6 and 4 EUR/pax, an 8 976 EUR difference **[C]** (4 488 × 2) in the default run; `--window-tol 2` lets the stay exceed 12 h and shows the step. `w` is 0 by default, which is the M2-PL objective.
-
-Measured on 2026-12-17 with the code of commit 67bd39b (hybrid scrubber, H_max = 5 m, Δ = 15 min), `calm`. E2 bracket, cost in EUR (**[C]** gaps to OPT):
-
-| Méthode | Paramètre | Coût (€) | Écart à OPT (€) |
-|---|---|---|---|
-| PL tangentes | J = 3 | 602932.83 | -4596.60 |
-| PL tangentes | J = 5 | 605037.46 | -2491.98 |
-| PL tangentes | J = 9 | 606601.88 | -927.55 |
-| PL tangentes | J = 17 | 607395.81 | -133.62 |
-| PL tangentes | J = 33 | 607505.15 | -24.28 |
-| PL affiné | J = 12 + affinage | 607529.43 | 0.00 |
-| OPT (coût exact du PL affiné) | | 607529.43 | 0.00 |
-| DAG | Δ = 60 min | 607559.44 | 30.01 |
-| DAG | Δ = 30 min | 607559.44 | 30.01 |
-| DAG | Δ = 15 min | 607554.20 | 24.76 |
-| DAG | Δ = 7.5 min | 607529.58 | 0.14 |
-
-| Scénario | Coût exact PL (€) | Coût exact DAG (€) | Écart DAG − PL (€) **[C]** | Nœuds / arcs | Construction (s) | Rangs (s) | Bellman-Ford (s) |
-|---|---|---|---|---|---|---|---|
-| `calm` | 607529.43 | 607554.20 | 24.76 | 92 / 567 | 0.083 | 0.000 | 0.001 |
-| `mistral_2025_03` | 624526.16 | 624557.42 | 31.26 | 92 / 567 | 0.093 | 0.000 | 0.002 |
-
-This table is re-measured on 2026-12-17 on the P8 code (per-arc safety; no unsafe arc on any leg). The `mistral_2025_03` gap was 22.15 EUR in P7 and is 31.26 EUR now (attributed by code reading to each arc's economics now being read at its own speed, not decomposed by a run); `calm` is unchanged at 24.76 EUR. The build time printed 0.083 s and 0.093 s (0.010 s in P7; not profiled), the ranks time 0.000 s, both under the spec's 0.1 s and the demo's 2 s; the whole `make dag` took 7.8 s (`calm`) and 7.9 s (`mistral_2025_03`) wall, one run each (P7: 7.3 to 7.6 s). Ranks and Bellman-Ford agree and the E2 checks hold on both; the E2 brackets print the same values as in P7. The `--w 5000` and `--window-tol 2` runs were not re-run. The totals block also prints the tax-inclusive objective of both sides: on `calm` the DAG is 24.76 EUR above the LP with the tax as without it (same tax on both), but under `--window-tol 2` the exact-cost gap (+8431.46 EUR) reverses to -544.54 EUR with the tax counted, because M2-PL cannot see the tax step. Details and the `--w 5000` and `--window-tol 2` runs: `docs/data-quality.md`.
-
-## M3 — reprise de planning (`make recover`)
-```bash
-make recover SCENARIO=calm                                       # no situation to solve
-make recover SCENARIO=calm ARGS="--closed BCN"                   # closed port
-make recover SCENARIO=mistral_2025_03 ARGS="--h-max 4.0"         # E3 storm
-make recover SCENARIO=calm ARGS="--situation DRAFT_CONFLICT"     # data conflict
-```
-
-When a disruption hits, M3 asks the knowledge graph which measures it recommends, turns each into an edited published plan (an **option**), evaluates every option with M1 + M2-DAG and picks one. `make recover` reads the graph and writes no run: only the CSVs under `outputs/` (git-ignored).
-
-**Situations and detection.** Three `Situation` nodes, seeded from `seed/recovery.yaml`:
-
-| Situation | Detected when | Solved |
-|---|---|---|
-| `STORM_LEG` | M1 routes each base leg at its published departure and speed; there is no route under H_max / W_max, or the route breaks a limit | by default |
-| `PORT_CLOSED` | `--closed <port>` names an intermediate call. A closure is a scenario input **[H]**: no closure data exists. The home port cannot be closed (exit 2) | by default |
-| `DRAFT_CONFLICT` | Q1 reports a contradictory draft across sources for an intermediate call (La Goulette) | only with `--situation DRAFT_CONFLICT`; always listed in the "Situations détectées" table |
-
-One situation is solved at a time. A draft conflict stays an alert in every option. Other closed ports stay hard: an option that visits one is `infaisable` (the CLI prints a note naming them). A storm on another leg is re-checked by M1 in each evaluation. Combined situations are not solved jointly.
-
-**Measures and their edits** (D2, the base call index of the situation is `k`; later calls keep their published hours, the last arrival `T_end` never moves):
-
-| Measure | Edit |
-|---|---|
-| `KEEP` | none |
-| `DELAY_DEPARTURE` (2, 4, 6 h) | the departure of call k−1 moves +d, and call k's arrival and departure with it (if k is not the last call); the next leg must catch up |
-| `SHORTEN_STAY` (2, 4 h, below the published stay, 0 < k < last) | the arrival at call k moves +h, the departure is unchanged |
-| `SKIP_CALL` (0 < k < last) | call k is removed (`Escales perdues` = 1); the next call's arrival becomes min(its published arrival, departure of k−1 + nm / v), with v the replaced leg's published speed **[H]**; the extra hours become the next port's stay (so a skip does not slow below `v_min_kn`) |
-| `SUBSTITUTE_CALL` (0 < k < last) | call k's port is replaced by a compatible one that keeps the slot's hours **[H]** (`Escales changées` = 1) |
-| `SWAP_CALLS` (0 < k < last − 1) | calls k and k+1 exchange ports, each keeping its slot's hours **[H]** (`Escales changées` = 2) |
-
-Substitute candidates are the `recovery.substitutes` nearest ports (by `dm.nm`, Pub. 151 or great circle) that Q1 marks `ok_conservative` (tender-only ports are excluded), not already in the itinerary and not closed.
-
-**What the graph contributes.**
-- **Q6** returns, for a situation, its recommended measures in rank order with their `model_edit`; the generator expands only those.
-- **Q11** returns, for any port sequence, the same ETS / berth / tax rows that Q2, Q9 and Q10 return for the seeded route, so an edited itinerary is costed from the graph.
-- **Q1** (compatible ports, with the draft conflict and now a `ships_per_day` column) gives the compliance of every call of an option. Hard (status `infaisable`, option not evaluated): the port is closed, or incompatible under every source. Alerts (kept, counted): a contradictory draft, or a daily-ships cap that cannot be verified (Palma, 3 ships/day in the seed).
-- No `GROUNDED_IN` edge is written: H_safe is company policy, the closure is a scenario input and the draft conflict is a data issue, so no seeded regulation grounds them.
-
-**Evaluation.** Each option runs the M1 ↔ M2 fixed point on its legs (windows = its published hours ± `window_tol_h`, minimum stay = its published stay), then M2-DAG with per-arc safety, the stay taxes and 4 488 passengers **[H]**. A hard constraint that breaks (no M1 route, no feasible schedule, a speed above `v_max`) gives `infaisable` with the reason printed.
-
-**Choice (D7).** Among `faisable` options only: fewest alerts, then fewest calls lost, then fewest calls changed **[H]** (the sold itinerary outranks euros: "calls before euros"), then lowest `Coût (€)` (DAG exact cost + stay tax), then option id. Safety is the hard tier (the status). The choice is **exact sur l'ensemble d'options énuméré, et seulement sur lui** (exact on the enumerated option set, and only on it): |O| ≤ 11 per situation, and the full option table is printed so the trade-offs stay visible.
-
-**Config** (`conf/config.yaml`, modelling choices **[H]**): `recovery: {delays_h: [2, 4, 6], shorten_h: [2, 4], substitutes: 3}`.
-
-**H_max = 4.0 m is a sensitivity value [H]**: no regulation fixes an Hs limit (spec §2.4). At the default 5 m, `make recover SCENARIO=mistral_2025_03` printed "Aucune situation à traiter" on 2026-12-17 (no storm situation on the Mistral replay); at 4.0 m M1 finds no route on leg 1 (MRS → BCN) at the published hours (also `make route --h-max 4.0`, `docs/data-quality.md`, M1 entry).
-
-**E3 result**, `make recover SCENARIO=mistral_2025_03 ARGS="--h-max 4.0"`, measured on 2026-12-17 (Mistral replay of 29/03/2025, not the observed weather; hybrid scrubber; one run, 13.4 s wall). Situation: `STORM_LEG` at BCN, "leg 1 MRS → BCN : aucune route sous H_max = 4 m / W_max = 45 kn aux heures publiées". Alerts column: every option carries "LGO : tirant d'eau contradictoire selon les sources" (the Q1 draft conflict), PMI also "plafond de 3 navires/jour non vérifiable".
-
-| Option | Statut | Escales perdues / changées | Coût (€) | Hs max (m) | Exposition (h) | Retard max (h) | Arcs élagués |
-|---|---|---|---|---|---|---|---|
-| KEEP | infaisable (aucune route MRS → BCN sous 4.0 m) | 0 / 0 | | | | | 0 |
-| DELAY_DEPARTURE 2 h | faisable | 0 / 0 | 658858.62 | 3.96 | 37.43 | 3.00 | 5 |
-| DELAY_DEPARTURE 4 h | faisable | 0 / 0 | 662206.78 | 4.00 | 36.40 | 4.75 | 0 |
-| DELAY_DEPARTURE 6 h | faisable | 0 / 0 | 666550.64 | 3.96 | 33.87 | 6.75 | 2 |
-| SHORTEN_STAY 2 h | faisable | 0 / 0 | 647501.69 | 3.98 | 47.24 | 2.75 | 23 |
-| **SHORTEN_STAY 4 h** (chosen) | faisable | 0 / 0 | **640913.66** | 3.96 | 50.53 | 3.25 | 23 |
-| SKIP_CALL (BCN) | faisable | 1 / 0 | 594519.79 | 3.94 | 34.32 | 0.75 | 0 |
-| SUBSTITUTE_CALL PMI | infaisable (MRS → PMI : 307.2 nm demandent 14.09 h à 21.8 kn, fenêtres : au plus 14.00 h) | 0 / 1 | | | | | 0 |
-| SUBSTITUTE_CALL AJA | faisable | 0 / 1 | 588849.64 | 3.04 | 23.28 | 1.00 | 0 |
-| SUBSTITUTE_CALL GOA | faisable | 0 / 1 | 618685.67 | 2.86 | 15.14 | 1.00 | 0 |
-| SWAP_CALLS (BCN ↔ LGO) | infaisable (MRS → LGO : 530.6 nm demandent 24.34 h à 21.8 kn, fenêtres : au plus 14.00 h) | 0 / 2 | | | | | 0 |
-
-Choice line: `Choix lexicographique (sécurité > conformité > escales > coût) : Réduire l'escale de BCN de 4 h — 640913.66 €`. All feasible options carry the same single alert, none loses or changes a call except the skip and the substitutes, so the cheapest option that keeps the sold itinerary wins: `SHORTEN_STAY 4 h`. It is not the least exposed option (50.53 h above H_comf = 2.5 m, the highest of the feasible set; GOA has 15.14 h): the rule ranks calls and euros above exposure, and every feasible option stays within H_max = 4.0 m. `Retard max` is the largest gap between a leg's DAG arrival and its published arrival. Other runs, same day: `make recover SCENARIO=calm` prints no situation to solve ("Aucune situation à traiter : le plan publié reste faisable sous ces hypothèses.", DRAFT_CONFLICT listed as not treated); `--closed BCN` solves `PORT_CLOSED` at BCN (5 options, GOA chosen, 611890.45 €); `--situation DRAFT_CONFLICT` solves it at LGO (5 options, CAG chosen, 655010.45 €). Details and reasons: `docs/data-quality.md`, P8 entry.
-
-**Deviations from the spec.** No `GROUNDED_IN` edges (see above); no ε-constraint choice (only the lexicographic rule); one situation at a time, no combined situations; the spec's "retarder (élargir la fenêtre)" is built as a shift of the published hours (D2), not as a widening of the window; the Palma daily cap (spec §2 table: "filtre de M3") is a compliance alert, not a filter, because it cannot be verified against other ships' calls (D6); no write-back of recovery runs to the graph (`Route` kind `recovery` is for P9, the CSVs are the only output); no Q5 (option hours come from the itinerary edits, not from Q5); the E5 ablation is P10 (the substitute filter is one function, `substitute_candidates`). Follow-ups: `docs/superpowers/plans/2026-12-17-p8-followups.md`.
-
-## Dashboard (P9)
-```bash
-make up && make seed && make app    # http://localhost:8501
-make down                           # stops Neo4j and the app
-```
-
-A French Streamlit dashboard over the same code the CLI runs (`src/cruise/app/`). The sidebar holds the choice shared by every page: `Scénario météo` (default `calm`), `Hs maximale admise (m)` (default `h_safe_m` = 5.0) and `Mode du laveur de fumées (EGCS)` (default hybrid).
-
-| Page | What it shows |
-|---|---|
-| Fiche navire | Ship facts, the energy model, the Q1 draft warning for La Goulette (LGO) |
-| Carte & itinéraire | The published and M2 routes on an offline map, the Hs field at a chosen hour, the legs and calls tables |
-| Optimisation & Pareto | Published plan vs M2 plan, EUA and shore-value sliders, the saved ε fronts with a clickable point |
-| Scénarios comparés | Two saved runs side by side: indicators, parameters, legs, duals |
-| Alertes & conformité | Zone alerts of the scenario and the M3 options for the situations that arise |
-| Méthode & sources | The model chapters and equations, the parameter table, the limits, the sources, a provenance lookup (Q7) |
-
-**Demo path.** Fiche navire (LGO warning) → Optimisation & Pareto (published vs optimised; move `Prix de l'EUA` to 0 and to 150) → sidebar: `Mistral 28–31/03/2025 (rejeu)`, `Hs maximale admise` 4.0 → Alertes & conformité (zone alerts; `Évaluer les options` for the storm situation) → Optimisation & Pareto (click a front point, which gave ε = 54 h; then choose ε = 57 h in `Point du front`, which gave 647 085 €) → Scénarios comparés (`Run A` calm, `Run B` Mistral) → Méthode & sources (Q7 for Port, LGO).
-
-**Live vs saved.**
-- Live: the plan (the M1 ↔ M2 fixed point, cached per scenario, EGCS and H_max in `st.cache_resource`), the sliders, the zone alerts and the M3 evaluation.
-- Read from saved runs in the graph (`make pareto … --save`): the Pareto fronts and the comparison page.
-- The EUA and `Valeur d'une heure à terre` sliders re-solve only the M2 LP on the current routes: the routes stay fixed, they are not re-flown (the page says so). Measured at w = 0 on calm: hours ashore stay at 49.0 and fuel moves by less than 0.1 t across EUA 0–150.
-- M3 runs only when `Évaluer les options` is clicked and is recomputed on demand, not saved (the CLI took 8.5 to 13.4 s). Pareto fronts are grouped by run id without its `:eps<NN.NN>` suffix, not by `params_hash`, because `params_hash` includes ε and so differs at every point of a front.
-
-**Offline.** The map draws land from the seed polygon (no topojson CDN, no tiles) and `.streamlit/config.toml` turns usage statistics off; on 2026-12-17 every request of the walkthrough went to `localhost:8501`. Ports are published on 127.0.0.1 only.
-
-**Badge rule.** Each KPI carries `vérifié`, `calculé` or `hypothèse`: the weakest of "calculé" and the statuses of the parameters it depends on (verified < calculated < assumed). Ship facts from the seed are `vérifié`; no model result is above `calculé` (`docs/data-quality.md`, P9 entry).
-
-**Times** (2026-12-17, commit da635a1). In-page `performance.now()` from the action to Streamlit's script state returning to `notRunning`, one run each, warm container, not benchmarks:
-
-| Action | Seconds |
-|---|---|
-| Optimisation & Pareto, first calm plan (cache empty) | 4.82 |
-| Carte & itinéraire, calm plan cached | 0.94 |
-| EUA slider 90 → 0, then 0 → 150 | 0.32, 0.32 |
-| Scénarios comparés (two saved runs) | 0.65 |
-| Alertes, first Mistral plan (H_max 5.0) | 7.87 |
-| M3 `Évaluer les options`, Mistral H_max 4.0, first run | 8.15 |
-| Same M3 request, second browser session (cache hit) | 2.53 |
-
-**Limits.** The model's limits, the assumptions and the replayed (not observed) weather are listed on the Méthode & sources page; that page is the reference. Not checked: browsers other than Chromium, the values inside the canvas-drawn tables (covered by unit tests), `--window-tol` variants. The walkthrough and its findings: `docs/superpowers/plans/2026-12-17-p9-followups.md`.
-
-## Experiments (P10)
-```bash
-make up                          # the graph must already be seeded
-make experiments                 # E0–E6, under 2 minutes
-make experiments EXP="E0 E2"     # a subset
-```
-
-`make experiments` runs the validation experiments of spec §9.1 through the models' public functions (the only model changes are two hooks: `recover_run(..., compat=)` for E5 and `recovery.ranked` for E6) and writes everything to `outputs/experiments/` (git-ignored): `e<N>.md` (title, duration, notes, every table), one `e<N>_<table>.csv` per table and one `e<N>_<figure>.html` per figure. A model failure inside an experiment (a NoRoute in the H_max sweep, an infeasible schedule, weather outside the snapshot window) is a table row or a note with its French message, not an abort; one that still escapes an experiment prints `E<N> : échec — <message>`, the other experiments run and the command exits 1. Neo4j down or refusing the password is one French line and exit 1 before any experiment. Same seed, snapshots and config give byte-identical CSV files: on 2026-12-18 two full runs gave the same 20 CSV files and the same 12 HTML files, and the run after the final-review fixes changed only the two CSV files those fixes target.
-
-| Exp. | What it runs |
-|---|---|
-| E0 | Sea graph and M1 calm routes against Pub. 151; calm fuel at 15 and 21.8 kn against spec §2.2 |
-| E1 | Published vs M2 plan on `calm`, `jul_2025`, `mistral_2025_03`, each published plan re-checked at its published hours; the calm ε front with its dual slope |
-| E2 | PL ≤ OPT ≤ DAG bracketing over J tangents and Δ steps, `calm` and Mistral |
-| E3 | Mistral replay: H_max sweep, M3 storm recovery at H_max = 4.0 m **[H]**, route map |
-| E4 | EUA price 0–150 €/t with routes fixed, binding-row duals, phase-in 2024 vs 2026 |
-| E5 | KG context ablation: no port filter, uniform φ, no zones |
-| E6 | Fuel model ±20 % (k, SFOC, P_h) and n ∈ {2.4, 3.5}: M2 cost and the M3 option ranking (Kendall τ) |
-
-Measured on 2026-12-18 (commit 98c32d0): exit 0, 91 s wall for the whole batch, E6 the longest at 58.4 s. Headline results, all under the model's assumptions (fuel model calibrated without manufacturer data, replayed weather): M2 lowers the calm total cost by 0.92 %, below the 1–3.5 % the literature reports; the published plans stay within the limits at their published hours in all three scenarios (Hs up to 4.28 m on Mistral, against H_safe = 5 m **[H]**); the bracket PL ≤ OPT ≤ DAG holds on all 22 rows; at H_max = 4.0 m **[H]** M3 keeps the itinerary by shortening the Barcelona stay by 4 h; without the KG port filter M3 picks an incompatible substitute port for the Barcelona closure (1 of the 5 closures tried), and without the zones three legs cross a no-go zone; the storm ranking does not move under any E6 perturbation. Tables, hypotheses, legitimate conclusions and limits: `docs/experiments.md`.
-
-**Figures are HTML** (Plotly with the library inlined, so they open offline). The four poster figures of spec §12 are `e3_routes.html` (map), `e1_pareto_calm.html` (Pareto with the dual slope), `e2_bracket_calm.html` (PL/DAG bracketing) and `e5_routes_zones.html` (ablation). PNG export comes with the poster (P11): it needs kaleido and a Chromium in the image, a download not yet approved. Follow-ups: `docs/superpowers/plans/2026-12-18-p10-followups.md`.
-
-## Data and attribution
-Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters.csv`) and point to `seed/sources.csv`. Distances: NGA Pub. 151 *Distances Between Ports*.
-
-- **Weather:** Weather data by Open-Meteo.com (CC BY 4.0, https://open-meteo.com/en/licence); waves Météo-France MFWAM (`meteofrance_wave`), wind ECMWF IFS (`ecmwf_ifs`). Frozen 2025 replays in `scenarios/weather/`, not observed weather of the 2026 cruise.
-- **Land and coastline:** Natural Earth 1:10m (public domain), `seed/geo/land_wmed.geojson` and `seed/geo/france_wmed.geojson`.
-- **Italian marine protected areas:** `seed/geo/it_mpa_osm.geojson`, © OpenStreetMap contributors (ODbL).
-
-## Notes
-- Host Python virtualenvs are blocked by Windows App Control on this machine, so never `uv run` on the host.
-- `make test-int` wipes the graph (Neo4j Community has a single user database). `make seed` rebuilds everything derived from `seed/` and keeps saved runs, which live only in the graph, but `make test-int` deletes them for good.
-- Design: `docs/superpowers/specs/2026-11-27-cruise-dss-design.md`.
