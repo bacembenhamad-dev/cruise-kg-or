@@ -213,6 +213,12 @@ Table `bracket` (`e2_bracket.csv`):
 
 **Figures:** `e2_bracket_calm.html` (**poster: PL/DAG bracketing**), `e2_bracket_mistral_2025_03.html` (gap to OPT per J and Δ).
 
+**Coupe à 2 legs (Ch2).** Table `lp2d` (`e2_lp2d.csv`) and figure `e2_lp2d.html` (**poster: lecture géométrique**) slice the `calm` M2 problem around La Goulette (config `experiments.lp_slice_call: LGO`, `lp_slice_grid: 81`). The departure from BCN and the arrival at PMO are fixed at the M2 optimum; the two sailing times t BCN → LGO and t LGO → PMO vary, and the speed bounds, the LGO windows and the minimum stay cut out a convex polygon. The contours are the exact total cost (`evaluate_schedule`), not the LP's tangents. Measured (`e2_lp2d.csv`, hours and € rounded here): the polygon is a triangle with vertices (37.00, 12.14) at 615732.35 €, (39.00, 12.14) at 611363.13 € and (37.00, 14.14) at 607529.43 €. The M2 optimum (37.00, 14.14) at 607529.43 € is the third vertex, and the minimum of the 81 × 81 grid lies at that vertex too: the two points differ by 1.2e-11 h (0 h on the first axis), and their costs agree to the cent. So in this slice the optimum sits at a vertex of the polygon, as the LP's geometry predicts, and the cost falls along the polygon toward it.
+
+**What the slice does not show.** It is one slice of one calm schedule: only two sailing times vary and the other hours stay at the M2 optimum, so it says nothing about the other legs or calls, nor about the Mistral plan. The contours use the exact fuel curve, so the picture is the cost the KPIs report, not the polyhedron of the LP, whose objective is piecewise linear through the tangents.
+
+**Figures:** `e2_bracket_calm.html` (**poster: PL/DAG bracketing**), `e2_bracket_mistral_2025_03.html` (gap to OPT per J and Δ), `e2_lp2d.html` (two-leg slice around LGO).
+
 ## E3 — Storm (Mistral replay)
 
 - **Conditions (spec):** « itinéraire réel ». **Parameter changed:** « météo de tempête sur Marseille → Barcelone ».
@@ -472,7 +478,7 @@ The spec (§12) names four result figures for the poster:
 
 Every figure is also written as Plotly JSON (`e<N>_<key>.json`); the poster restyles these without Neo4j and prints to PDF through headless Edge (decision D1), so no kaleido and no Chromium in the image.
 
-**Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map now has a title and draws the no-go zone, as does the E3 map's title; the check was made before that change, and the other HTML files are byte-identical to the previous batch's (`cmp`, see Run).
+**Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map now has a title and draws the no-go zone, and the E3 map has a title but draws no zone; that check was made before the change, and the other HTML files are byte-identical to the previous batch's (`cmp`, see Run). `e2_lp2d.html` was rendered offline with headless Edge (own profile) at 1200 × 900: the triangle, the contour bands with their labels, the four legend entries, the M2 star and the French titles and axes show.
 
 ## Deviations from the spec table
 

@@ -83,4 +83,6 @@ experiments:
   perturbation: 0.2   # relative size of the E6 perturbations [H] assumed
   perturbed: [k_prop, sfoc_t_per_mwh, p_hotel_mw]
   n_exp_values: [2.4, 3.5]
+  lp_slice_call: LGO   # stay of the E2 two-leg slice (Ch2 figure)
+  lp_slice_grid: 81   # grid points per axis of its cost contours
   closures: [BCN, LGO, PMO, NAP, LIV]   # ports closed one at a time in E5 [H] assumed, no closure data

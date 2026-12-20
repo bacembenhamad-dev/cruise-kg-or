@@ -3,6 +3,8 @@
 import pandas as pd
 import plotly.graph_objects as go
 
+from cruise.models.lp_slice import LpSlice
+
 BAND = (0.92, 1.08)
 COLOURS = {"other": "lightsteelblue", "leg": "darkorange", "pl": "royalblue", "dag": "seagreen"}
 
@@ -161,6 +163,53 @@ def eua_figure(speeds: pd.DataFrame) -> go.Figure:
         title="E4 — Vitesse par leg selon le prix de l'EUA (pointillés : φ < 1)",
         xaxis={"title": "Prix de l'EUA (€/t)"},
         yaxis={"title": "Vitesse (kn)"},
+        template="plotly_white",
+    )
+    return fig
+
+
+def lp_slice_figure(sl: LpSlice) -> go.Figure:
+    """E2: the admissible polygon, exact-cost contours, vertices and M2 optimum of an `LpSlice`."""
+    closed = [*sl.vertices, sl.vertices[0]]
+    fig = go.Figure()
+    fig.add_scatter(
+        x=[p[0] for p in closed],
+        y=[p[1] for p in closed],
+        name="Région admissible",
+        mode="lines",
+        fill="toself",
+        fillcolor="rgba(65,105,225,0.12)",
+        line={"color": COLOURS["pl"]},
+    )
+    fig.add_contour(
+        x=sl.t_in,
+        y=sl.t_out,
+        z=sl.cost_eur,
+        name="Coût total (€)",
+        colorscale="Viridis",
+        opacity=0.8,
+        colorbar={"title": "Coût total (€)"},
+        contours={"showlabels": True},
+    )
+    fig.add_scatter(
+        x=sl.vertices[:, 0],
+        y=sl.vertices[:, 1],
+        name="Sommets",
+        mode="markers",
+        marker={"color": COLOURS["pl"], "size": 9, "symbol": "square"},
+    )
+    fig.add_scatter(
+        x=[sl.m2_point[0]],
+        y=[sl.m2_point[1]],
+        name="Optimum M2",
+        mode="markers",
+        marker={"color": COLOURS["leg"], "size": 16, "symbol": "star", "line": {"width": 1}},
+    )
+    fig.update_layout(
+        legend={"orientation": "h", "y": -0.15},
+        title=f"Lecture géométrique (Ch2) — PL à 2 legs autour de {sl.call}",
+        xaxis={"title": f"t {sl.legs[0]} (h)"},
+        yaxis={"title": f"t {sl.legs[1]} (h)"},
         template="plotly_white",
     )
     return fig

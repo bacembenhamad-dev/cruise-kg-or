@@ -8,9 +8,10 @@ import pandas as pd
 
 from cruise.data.seed_files import load_parameters
 from cruise.experiments.common import Env, ExperimentResult, safe
+from cruise.models.lp_slice import lp_slice, lp_slice_table
 from cruise.models.m2 import CruisePlan
 from cruise.models.m2_dag import BRACKET_COLUMNS, bracket, bracket_ok
-from cruise.viz.figures import bracket_figure
+from cruise.viz.figures import bracket_figure, lp_slice_figure
 
 SCENARIOS = ("calm", "mistral_2025_03")
 
@@ -75,6 +76,22 @@ def run(env: Env) -> ExperimentResult:
         else pd.DataFrame(columns=["Scénario", *BRACKET_COLUMNS, "Encadrement vérifié"])
     )
     figures = {f"bracket_{s}": bracket_figure(df, s) for s, df in frames.items()}
-    return ExperimentResult(
-        "E2", "Encadrement PL ≤ OPT ≤ DAG", {"bracket": bracket_df}, figures, tuple(notes)
+    tables = {"bracket": bracket_df}
+    sl, err = safe(
+        lambda: lp_slice(
+            (plan := env.plan("calm")).problem,
+            plan.schedule,
+            env.cfg["experiments"]["lp_slice_call"],
+            env.cfg["experiments"]["lp_slice_grid"],
+        )
     )
+    if sl is None:
+        notes.append(f"Coupe à 2 legs ignorée : {err}")
+    else:
+        tables["lp2d"] = lp_slice_table(sl)
+        figures["lp2d"] = lp_slice_figure(sl)
+        notes.append(
+            "Coupe à 2 legs : coût exact (pas les tangentes), départ de l'escale précédente "
+            "et arrivée à la suivante fixés à l'optimum M2."
+        )
+    return ExperimentResult("E2", "Encadrement PL ≤ OPT ≤ DAG", tables, figures, tuple(notes))

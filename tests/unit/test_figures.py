@@ -38,3 +38,24 @@ def test_pareto_figure_labels_the_dual_slope(calm_ctx, calm_plan):
     fig = pareto_figure(table)
     assert fig.layout.xaxis.title.text == "Heures à terre" and len(fig.data[0].x) == 3
     assert len(fig.data[0].text) == 3 and "€/h" in fig.data[0].text[0]
+
+
+def test_lp_slice_figure(cm):
+    from cruise.models.lp_slice import lp_slice
+    from cruise.models.m2_lp import solve_schedule
+    from cruise.viz.figures import lp_slice_figure
+    from tests.synthetic import THREE, toy_problem
+
+    prob = toy_problem(cm, (189.0, 487.0, 188.0), (1.0, 0.5, 0.5), THREE, tol=3.0, refine=True)
+    sl = lp_slice(prob, solve_schedule(prob), "P1", n_grid=21)
+    fig = lp_slice_figure(sl)
+    assert [t.name for t in fig.data] == [
+        "Région admissible",
+        "Coût total (€)",
+        "Sommets",
+        "Optimum M2",
+    ]
+    assert fig.data[0].fill == "toself" and fig.data[1].type == "contour"
+    assert fig.layout.title.text == "Lecture géométrique (Ch2) — PL à 2 legs autour de P1"
+    assert fig.layout.xaxis.title.text == f"t {sl.legs[0]} (h)"
+    assert fig.layout.yaxis.title.text == f"t {sl.legs[1]} (h)"

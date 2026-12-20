@@ -53,7 +53,7 @@ def test_e0_and_e2_run_shapes(calm_ctx, calm_plan):
         "Conclusion légitime : "
     )
     r2 = e2.run(env)
-    assert set(r2.figures) == {"bracket_calm", "bracket_mistral_2025_03"}
+    assert set(r2.figures) == {"bracket_calm", "bracket_mistral_2025_03", "lp2d"}
     assert set(r2.tables["bracket"]["Scénario"]) == {"calm", "mistral_2025_03"}
 
 
@@ -76,7 +76,7 @@ def test_e2_failed_scenario_is_a_note(calm_plan):
     r = e2.run(env)
     df = r.tables["bracket"]
     assert set(df["Scénario"]) == {"calm"} and df["Encadrement vérifié"].all()
-    assert set(r.figures) == {"bracket_calm"}
+    assert set(r.figures) == {"bracket_calm", "lp2d"}
     assert any("mistral_2025_03" in n and "aucune route MRS → BCN" in n for n in r.notes)
 
 
@@ -88,4 +88,26 @@ def test_e2_without_any_plan_gives_an_empty_table():
     r = e2.run(_e2_env({("calm", 5.0): err, ("mistral_2025_03", 5.0): err}))
     df = r.tables["bracket"]
     assert df.empty and list(df.columns)[0] == "Scénario" and r.figures == {}
-    assert sum("hors fenêtre" in n for n in r.notes) == 2
+    assert sum("hors fenêtre" in n for n in r.notes) == 3
+    assert any(n.startswith("Coupe à 2 legs ignorée : ") for n in r.notes)
+
+
+def test_e2_writes_lp2d(calm_plan):
+    from cruise.experiments import e2
+
+    r = e2.run(_e2_env({("calm", 5.0): calm_plan, ("mistral_2025_03", 5.0): calm_plan}))
+    t = r.tables["lp2d"]
+    assert list(t.columns) == ["Point", "t entrant (h)", "t sortant (h)", "Coût total (€)"]
+    assert list(t["Point"])[-2:] == ["Optimum M2", "Minimum de la grille"]
+    assert "lp2d" in r.figures and "Coupe à 2 legs : coût exact" in " ".join(r.notes)
+    assert r.figures["lp2d"].layout.title.text.endswith("autour de LGO")
+
+
+def test_e2_lp2d_left_out_when_calm_plan_fails():
+    from cruise.experiments import e2
+    from cruise.models.dijkstra import NoRoute
+
+    err = NoRoute("aucune route MRS → BCN")
+    r = e2.run(_e2_env({("calm", 5.0): err, ("mistral_2025_03", 5.0): err}))
+    assert "lp2d" not in r.tables and "lp2d" not in r.figures
+    assert any(n.startswith("Coupe à 2 legs ignorée : ") for n in r.notes)
