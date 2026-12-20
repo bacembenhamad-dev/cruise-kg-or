@@ -81,7 +81,19 @@ A French Streamlit dashboard (`make app`, http://localhost:8501) over the same c
 | Alertes & conformité | Zone alerts and the M3 options for the situations that arise |
 | Méthode & sources | The equations, the parameter table, the limits, a provenance lookup |
 
-Screenshots of the demo path will be added here. The 5-minute live demo script (in French) is [`docs/demo.md`](docs/demo.md).
+The screenshots below come from the demo rehearsal (2026-12-20). The 5-minute live demo script, in French, is [`docs/demo.md`](docs/demo.md).
+
+**Carte & itinéraire.** This is the calm scenario. It shows the published legs, the M1 routes, the regulatory zones and the Hs field at T0 + 9 h.
+
+![Carte & itinéraire: published legs, M1 routes, regulatory zones and the Hs field](docs/img/map.png)
+
+**Optimisation & Pareto.** This is the published plan against the M2 plan in the calm scenario. Total cost falls from 613 141 € to 607 529 € (−0.92 %), and the table below it gives the dual value of one more hour.
+
+![Optimisation & Pareto: published plan against the M2-PL plan, with dual hour values](docs/img/optimisation.png)
+
+**Alertes & conformité.** This is the Mistral replay at the sensitivity threshold H_max = 4.0 m [H]. M1 finds no route MRS → BCN, so M3 ranks its options and picks "shorten the BCN call by 4 h", at 640 913.66 €.
+
+![Alertes & conformité: M3 recovery options and the lexicographic choice](docs/img/recovery.png)
 
 ## Quickstart
 Everything runs in Docker; only Docker Desktop and GNU make are needed on the host.
