@@ -86,13 +86,21 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
         "e4_totals_calm": pd.DataFrame(
             {"EUA (€/t)": [0.0, 75.0, 150.0], "Coût total (€)": [1000.4, 1500.0, 123456.7]}
         ),
+        "e4_speeds_calm": pd.DataFrame(
+            {
+                "EUA (€/t)": [0.0] * 4 + [150.0] * 4,
+                "Leg": ["A → B", "B → C", "C → D", "D → E"] * 2,
+                "φ ETS": [1.0, 0.5, 0.5, 0.5] * 2,
+                "Vitesse (kn)": [14.0, 13.0, 14.0, 15.0, 13.5, 13.2, 14.0, 15.1],
+            }
+        ),
         "e5_summary": pd.DataFrame(
             {
                 "Ablation": ["Filtre portuaire", "φ ETS uniforme", "Zones"],
                 "Violations": [1, 0, 7],
                 "Erreur de coût (€)": [NAN, 4321.6, -5.0],
                 "Alertes manquées": [1, 0, 11],
-                "Alertes manquées nettes": [1, 0, 2],
+                "Alertes manquées nettes": [1, 0, 9],
                 "Détail": ["substituts incompatibles : A → Z", "regret : 12.5 €", "legs : 3"],
             }
         ),
@@ -140,7 +148,8 @@ def test_poster_numbers_from_csv(tmp_path):
     assert n["e2_bracket_ok"] == "vérifié" and n["e2_rows"] == "3"
     assert (n["e3_measure"], n["e3_hs_max"], n["e3_delay_max"]) == ("Sauter X", "2,50", "1,75")
     assert n["e4_total_eua_0"] == "1\u202f000 €" and n["e4_total_eua_150"] == "123\u202f457 €"
-    assert (n["e5_violations"], n["e5_net_alerts"]) == ("7", "2")
+    assert n["e4_half_legs_faster"] == "2 / 3"  # B → C and D → E speed up, C → D does not
+    assert (n["e5_violations"], n["e5_net_alerts"]) == ("7", "9")
     assert n["e5_ets_error"] == "4\u202f322 €"
     assert n["e5_ets_regret"] == "12,50 €"
     assert n["e5_incompatible"] == "2 / 4"
@@ -196,7 +205,7 @@ def test_build_poster_missing_file_names_it(tmp_path):
     assert "e2_lp2d.json" in str(err.value) and "make experiments" in str(err.value)
 
 
-@pytest.mark.parametrize("name", ["e5_ports.csv", "e3_h_max_sweep.csv"])
+@pytest.mark.parametrize("name", ["e5_ports.csv", "e3_h_max_sweep.csv", "e4_speeds_calm.csv"])
 def test_poster_numbers_missing_csv_names_it(tmp_path, name):
     exp = _write_inputs(tmp_path, skip=(name,))
     with pytest.raises(PosterInputError, match=f"{name}.*make experiments"):
@@ -333,3 +342,65 @@ def test_build_poster_prints_comfort_weight_from_seed(tmp_path):
     tag = {"verified": "[F]", "calculated": "[C]", "assumed": "[H]"}[lam.status]
     shown = f"{fr_num(lam.value, 0)} €/h"
     assert f'λ<sub>C</sub> = <span class="n">{shown}</span> <span class="tag">{tag}</span>' in html
+
+
+def test_poster_numbers_half_legs_dash_without_speeds(tmp_path):
+    exp = _write_inputs(tmp_path)
+    pd.DataFrame({"EUA (€/t)": [0.0], "Leg": ["A → B"]}).to_csv(
+        exp / "e4_speeds_calm.csv", index=False
+    )
+    assert poster_numbers(exp)["e4_half_legs_faster"] == "—"
+
+
+def _summary_zones(exp: Path, violations: float, net: float) -> None:
+    pd.DataFrame(
+        {"Ablation": ["Zones"], "Violations": [violations], "Alertes manquées nettes": [net]}
+    ).to_csv(exp / "e5_summary.csv", index=False)
+
+
+@pytest.mark.parametrize(
+    ("violations", "net", "expected", "absent"),
+    [
+        (3, 3, "3</span> legs en zone interdite (IT_MPA), seules alertes nettes manquées", "dont"),
+        (3, 9, "9</span> alertes nettes manquées, dont <span", "seules"),
+        (3, NAN, 'alertes nettes manquées : <span class="n">—</span>', "seules"),
+        (7, 2, 'zone interdite (IT_MPA) : <span class="n">7</span> ; alertes', "dont"),
+    ],
+)
+def test_build_poster_e5_counts_the_no_go_crossings_once(
+    tmp_path, violations, net, expected, absent
+):
+    exp = _write_inputs(tmp_path / "exp")
+    _summary_zones(exp, violations, net)
+    e5 = _row_html(build_poster(exp, tmp_path / "out", CFG).read_text(encoding="utf-8"), "E5")
+    assert expected in e5 and absent not in e5
+
+
+def test_build_poster_e4_and_e6_qualifiers(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    e4 = _row_html(html, "E4")
+    assert "legs couverts à 50\u00a0% par l'ETS qui accélèrent : " in e4
+    assert 'accélèrent : <span class="n">2 / 3</span>' in e4
+    assert "paliers lexicographiques" in _row_html(html, "E6")
+
+
+def test_build_poster_dag_box_matches_the_code(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    start = html.index("M2-DAG")
+    box = html[start : html.index('<div class="box">', start)]
+    assert "c<sup>quai</sup>" in box and "taxe" in box  # stay arc: berth cost − w·h + tax
+    assert "dès que w<sub>i</sub> &gt; 0" not in box
+    assert "jamais si w<sub>i</sub> = 0" in box
+    assert "quels que soient les signes" in box
+
+
+def test_build_poster_provenance_names_the_dashboard_page(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    assert "Hypothèses &amp; sources" not in html and "Hypothèses & sources" not in html
+    assert "« Méthode &amp; sources », section « Provenance (Q7) »" in html

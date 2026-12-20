@@ -76,9 +76,9 @@ ENERGY_PARAMS: tuple[tuple[str, str], ...] = (
 KG_CAPTION = "Schéma Neo4j : labels du cours (bleu) et labels ajoutés pour les modèles (orange, *)."
 KG_FEEDS = (
     "<b>Le KG alimente les modèles</b> : ports compatibles (Q1) → M3 ; φ ETS par leg (Q2) → M1, "
-    "M2 ; zones (Q3) → alertes ; situation → mesures (Q6) → M3 ; provenance (Q7) → panneau "
-    "« Hypothèses & sources ». Q1 signale le conflit de sources sur le tirant d'eau de "
-    "La Goulette."
+    "M2 ; zones (Q3) → alertes ; situation → mesures (Q6) → M3 ; provenance (Q7) → page "
+    "« Méthode &amp; sources », section « Provenance (Q7) » du tableau de bord. Q1 signale le "
+    "conflit de sources sur le tirant d'eau de La Goulette."
 )
 
 
@@ -167,15 +167,18 @@ MODELS: tuple[ModelBox, ...] = (
             "<span class=up>coût</span> c<sup>sail</sup>(τ, τ′)",
             "(i, <span class=up>arr</span>, τ) → (i, <span class=up>dep</span>, τ″) si "
             "τ″ − τ ≥ s<sub>i</sub><sup>min</sup>, <span class=up>coût</span> "
-            "−w<sub>i</sub>(τ″ − τ)",
+            "c<sup>quai</sup>·(τ″ − τ) − w<sub>i</sub>(τ″ − τ) + <span class=up>taxe</span>"
+            "<sub>i</sub>(τ″ − τ)",
             "<span class=up>PL</span><sub>tangentes</sub> ≤ <span class=up>OPT</span>"
             "<sub>continu</sub> ≤ <span class=up>DAG</span><sub>Δ</sub>",
         ),
         (
             "Instants au pas Δ ; le temps croît le long des arcs ⇒ graphe sans circuit : plus "
-            "court chemin par rangs exact en O(|U|), vérifié par Bellman-Ford (Ch8). Arcs "
-            "d'escale négatifs dès que w<sub>i</sub> &gt; 0 ⇒ pas de Dijkstra. Coûts non "
-            "convexes admis : taxe de croisière de Barcelone en escalier.",
+            "court chemin par rangs exact quels que soient les signes, en temps linéaire (ordre "
+            "du temps), vérifié par Bellman-Ford (Ch8). c<sup>quai</sup> = carburant et ETS à "
+            "quai par heure ; un arc d'escale n'est négatif que si w<sub>i</sub> dépasse ce coût, "
+            "jamais si w<sub>i</sub> = 0 ; Dijkstra ne s'applique alors plus, les rangs si. "
+            "Coût non convexe admis : taxe de croisière de Barcelone en escalier.",
         ),
         (("shore_value_eur_per_h", "w<sub>i</sub>", " = "),),
     ),
@@ -235,6 +238,10 @@ STORM_H_MAX = (
     'H<sub>max</sub>\u00a0=\u00a0<span class="n">{value}</span> <span class="tag">[H]</span>'
 )
 SAFE_STATUS: dict[str, str] = {"faisable": "<b>faisable</b>", "infaisable": "<b>infaisable</b>"}
+# E5 zones ablation: the no-go crossings are also net missed alerts, so never add the two counts.
+E5_ZONES_SAME = "{v} legs en zone interdite (IT_MPA), seules alertes nettes manquées"
+E5_ZONES_MORE = "{net} alertes nettes manquées, dont {v} legs en zone interdite (IT_MPA)"
+E5_ZONES_DASH = "legs en zone interdite (IT_MPA) : {v} ; alertes nettes manquées : {net}"
 SHAPE_TRIANGLE = "un triangle"
 SHAPE_POLYGON = "un polygone à {n} sommets"
 SHAPE_UNKNOWN = "un polygone"
@@ -288,24 +295,25 @@ RESULTS: tuple[ResultRow, ...] = (
     ResultRow(
         "E4",
         "Réglementation",
-        "Coût total (calme) : {e4_total_eua_0} à EUA {eua_low} €/t → {e4_total_eua_150} à "
-        "{eua_high} €/t.",
+        "Coût total (calme) : {e4_total_eua_0} à EUA\u00a0{eua_low}\u00a0€/t → "
+        "{e4_total_eua_150} à {eua_high}\u00a0€/t ; legs couverts à 50\u00a0% par l'ETS qui "
+        "accélèrent : {e4_half_legs_faster} (hypothèse KKT : tous).",
         "sensibilité de la décision aux règles",
     ),
     ResultRow(
         "E5",
         "Ablation du contexte (KG)",
-        "Sans zones : {e5_violations} legs en zone interdite, {e5_net_alerts} alertes "
-        "manquées nettes ; φ uniforme : erreur d'estimation ETS {e5_ets_error}, mais regret de "
-        "décision {e5_ets_regret} ; sans filtre portuaire : {e5_incompatible} choix "
-        "incompatibles.",
+        "Sans zones : {e5_zones} ; φ uniforme : erreur d'estimation ETS {e5_ets_error}, "
+        "mais regret de décision {e5_ets_regret} ; sans filtre portuaire : {e5_incompatible} "
+        "choix incompatibles.",
         "valeur du <b>contexte</b> (pas du SGBD)",
     ),
     ResultRow(
         "E6",
         "Sensibilité",
         "τ de Kendall minimal du classement M3 (tempête au seuil {storm_h_max}) : "
-        "{e6_tau_min} ({e6_rows} lignes, base comprise).",
+        "{e6_tau_min} ({e6_rows} lignes, base comprise) ; stabilité en partie construite "
+        "(paliers lexicographiques).",
         "robustesse des recommandations",
     ),
 )

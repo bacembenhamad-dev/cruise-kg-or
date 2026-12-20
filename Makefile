@@ -78,10 +78,10 @@ compare:      ## compare two saved runs: make compare ARGS="<run_a> <run_b>" (or
 experiments:  ## validation experiments E0–E6 (after make up and make seed)
 	$(RUN) dev uv run python -m cruise.experiments $(EXP)
 
-poster:       ## A0 poster HTML in outputs/poster/ (after make experiments)
-	$(DEV) uv run python -m cruise.poster   # no Neo4j needed
+poster:       ## A0 poster HTML in outputs/poster/ (after make experiments; no Neo4j needed)
+	$(DEV) uv run python -m cruise.poster
 
-poster-pdf:   ## print outputs/poster/poster.html to poster.pdf with host Edge (after make poster)
+poster-pdf:   ## print outputs/poster/poster.html to a one-page poster.pdf with host Edge (after make poster; Git Bash)
 	@test -f "$(POSTER_DIR)/poster.html" || { echo "outputs/poster/poster.html absent : lancez make poster"; exit 1; }
 	rm -f "$(POSTER_DIR)/poster.pdf"
 	MSYS_NO_PATHCONV=1 "$(EDGE)" --headless=new --disable-gpu --no-first-run --no-pdf-header-footer \
@@ -93,7 +93,9 @@ poster-pdf:   ## print outputs/poster/poster.html to poster.pdf with host Edge (
 	test -s "$$pdf" || { echo "Edge n'a pas écrit outputs/poster/poster.pdf en 120 s"; exit 1; }; \
 	prev=-1; size=$$(wc -c < "$$pdf"); \
 	while [ "$$size" != "$$prev" ]; do prev=$$size; sleep 1; size=$$(wc -c < "$$pdf"); done; \
-	echo "PDF : outputs/poster/poster.pdf ($$size octets, $$i s)"
+	counts=$$(grep -a -o -E "/Count [0-9]+" "$$pdf" | sort -u | tr '\n' ' '); \
+	[ "$$counts" = "/Count 1 " ] || { echo "le PDF n'a pas exactement une page ($$counts) : raccourcir l'affiche"; exit 1; }; \
+	echo "PDF : outputs/poster/poster.pdf ($$size octets, $$i s, 1 page)"
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash

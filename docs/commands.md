@@ -1,6 +1,6 @@
 # Commands
 
-Every command runs in Docker through `make`; only Docker Desktop and GNU make are needed on the host (`make poster-pdf` also uses the host's Microsoft Edge). The table lists every target. The per-phase notes below it are the reference for each model's options and the values it measured at the time; the README links here and keeps only the overview.
+Every command runs in Docker through `make`; only Docker Desktop and GNU make are needed on the host (`make poster-pdf` also uses the host's Microsoft Edge, from Git Bash). The table lists every target. The per-phase notes below it are the reference for each model's options and the values it measured at the time; the README links here and keeps only the overview.
 
 Set `NEO4J_PASSWORD` in `.env` first, then `make build`, `make up` and `make seed`. `make poster` needs neither Neo4j nor `make seed`, only the output files of `make experiments`.
 
@@ -24,7 +24,7 @@ Set `NEO4J_PASSWORD` in `.env` first, then `make build`, `make up` and `make see
 | `make experiments [EXP="E0 E2"]` | Validation experiments E0–E6 (P10), after `make up` and `make seed`; reads the graph, writes no run: per experiment `outputs/experiments/e<N>.md`, a CSV per table and an offline HTML per figure. `EXP` runs a subset (only its files are rewritten); an unknown name exits 2; Neo4j down, a refused password or an empty graph exits 1 before any experiment; a model failure escaping an experiment exits 1 after the others ran. See "Experiments (P10)" below |
 | `make shell` | Bash inside the dev container |
 | `make poster` | A0 poster (P11), after `make experiments`; no Neo4j: reads the experiment CSV and JSON files and the seed, writes `outputs/poster/poster.html`. See "Poster (P11)" below |
-| `make poster-pdf` | Prints that page to `outputs/poster/poster.pdf` with the host's Microsoft Edge in headless mode, after `make poster`. See "Poster (P11)" below |
+| `make poster-pdf` | Prints that page to `outputs/poster/poster.pdf` with the host's Microsoft Edge in headless mode, after `make poster`; needs a POSIX shell (Git Bash on Windows) and fails unless the PDF has exactly one page. See "Poster (P11)" below |
 
 ## Per-phase notes
 
@@ -245,4 +245,4 @@ make poster-pdf     # outputs/poster/poster.pdf, host Edge
 
 The poster is one French A0 portrait page (841 × 1189 mm), built by `python -m cruise.poster` (`src/cruise/poster/`) inside the dev container. It reads the experiment tables (`e<N>_<table>.csv`) and figures (`e<N>_<figure>.json`, Plotly JSON) of `outputs/experiments/` and the seed files, so every number printed on it comes from those files at build time. A missing input stops the build with one line naming the file (`make experiments` writes it) and exit code 1; a value missing from a table, such as a scenario that failed, prints « — ». The output is a single self-contained HTML file (plotly.js inlined once, no network request), so it opens offline.
 
-`make poster-pdf` prints it with `msedge.exe --headless=new --print-to-pdf`, using its own profile directory (`outputs/poster/.edge-profile`) so that an Edge window you already have open does not get in the way. It waits until the PDF is written and its size stops changing, then prints the size. The PDF has one A0 page. This replaces the PNG export through kaleido that "Experiments (P10)" above mentions: no download and no new dependency. `outputs/` is git-ignored.
+`make poster-pdf` prints it with `msedge.exe --headless=new --print-to-pdf`, using its own profile directory (`outputs/poster/.edge-profile`) so that an Edge window you already have open does not get in the way. It waits until the PDF is written and its size stops changing, then checks that the PDF has exactly one page (`/Count 1`, read with `grep`) and stops with exit code 1 and the message « le PDF n'a pas exactement une page » if not; on success it prints the size. The PDF has one A0 page. The recipe needs a POSIX shell (`test`, `sleep`, `wc`, `grep`): on Windows run it from Git Bash, not from `cmd.exe` or PowerShell. This replaces the PNG export through kaleido that "Experiments (P10)" above mentions: no download and no new dependency. `outputs/` is git-ignored.

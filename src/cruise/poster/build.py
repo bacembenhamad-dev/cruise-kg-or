@@ -44,11 +44,11 @@ class FigureSlot(NamedTuple):
 
 
 FIGURES: dict[str, FigureSlot] = {
-    "e3_routes": FigureSlot(259, 180, geo=True),
-    "e1_pareto_calm": FigureSlot(246, 168),
-    "e2_bracket_calm": FigureSlot(259, 124),
-    "e5_routes_zones": FigureSlot(259, 176, geo=True),
-    "e2_lp2d": FigureSlot(246, 168),
+    "e3_routes": FigureSlot(259, 170, geo=True),
+    "e1_pareto_calm": FigureSlot(246, 156),
+    "e2_bracket_calm": FigureSlot(259, 104),
+    "e5_routes_zones": FigureSlot(259, 150, geo=True),
+    "e2_lp2d": FigureSlot(246, 156),
 }
 
 # Blocks per column, in reading order; the six headings keep the order of `text.HEADINGS`.
@@ -173,6 +173,12 @@ def figure_div(exp_dir: Path, key: str) -> str:
     )
 
 
+def _count(value: str) -> int | None:
+    """A whole count printed by `fr_num` (« 1 234 »), or None for « — » or anything else."""
+    digits = value.replace("\u202f", "")
+    return int(digits) if digits.isdigit() else None
+
+
 def _values(nums: dict[str, str]) -> dict[str, str]:
     """Poster numbers as HTML spans, plus the derived strings the templates use."""
     vals = {k: f'<span class="n">{escape(v)}</span>' for k, v in nums.items()}
@@ -180,6 +186,12 @@ def _values(nums: dict[str, str]) -> dict[str, str]:
     for key, unit in (("e3_hs_max", "m"), ("e3_delay_max", "h")):
         v = nums[key]
         vals[f"{key}_u"] = f'<span class="n">{escape(v if v == DASH else f"{v} {unit}")}</span>'
+    v, net = (_count(nums[k]) for k in ("e5_violations", "e5_net_alerts"))
+    if v is None or net is None or net < v:  # missing, or the crossings are not all in net
+        zones = text.E5_ZONES_DASH
+    else:
+        zones = text.E5_ZONES_SAME if v == net else text.E5_ZONES_MORE
+    vals["e5_zones"] = zones.format(v=vals["e5_violations"], net=vals["e5_net_alerts"])
     vals["eua_low"] = fr_num(EUA_LOW, 0)
     vals["eua_high"] = fr_num(EUA_HIGH, 0)
     n_vertices = nums["e2_lp2d_vertices"]

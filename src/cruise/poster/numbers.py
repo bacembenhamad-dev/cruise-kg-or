@@ -17,6 +17,8 @@ GAIN_KEYS: dict[str, str] = {
     "e1_gain_mistral_2025_03": "mistral_2025_03",
 }
 VERTEX_TOL_H = 1e-6
+HALF_PHI = 0.5  # ETS share of the legs to and from Tunisia (E4 hypothesis: they speed up)
+FASTER_TOL_KN = 0.005  # a speed change below this does not show at 2 decimals
 # E5 `Détail` of the uniform-φ row: « regret : 10.74 € » (sign, digits, spaces, one decimal mark)
 REGRET_RE = re.compile(r"regret\s*:\s*([-\u2212]?\d[\d\s\u202f\u00a0]*(?:[.,]\d+)?)")
 
@@ -117,6 +119,26 @@ def _status_at(sweep: pd.DataFrame, h_max: float | None) -> str:
     return "faisable" if str(rows[status].iloc[0]).strip() == "faisable" else "infaisable"
 
 
+def _half_legs_faster(speeds: pd.DataFrame) -> str:
+    """« k / n »: of the n legs with φ = 0.5, k sail faster at EUA_HIGH than at EUA_LOW."""
+    cols = ["EUA (€/t)", "Leg", "φ ETS", "Vitesse (kn)"]
+    if any(c not in speeds.columns for c in cols):
+        return DASH
+    df = speeds.assign(
+        eua=pd.to_numeric(speeds[cols[0]], errors="coerce"),
+        phi=pd.to_numeric(speeds[cols[2]], errors="coerce"),
+        v=pd.to_numeric(speeds[cols[3]], errors="coerce"),
+    )
+    half = df[(df["phi"] - HALF_PHI).abs() < 1e-9]
+    lo = half[(half["eua"] - EUA_LOW).abs() < 1e-9].set_index("Leg")["v"]
+    hi = half[(half["eua"] - EUA_HIGH).abs() < 1e-9].set_index("Leg")["v"]
+    legs = lo.index.intersection(hi.index)
+    if legs.empty:
+        return DASH
+    faster = int(((hi[legs] - lo[legs]) > FASTER_TOL_KN).sum())
+    return f"{faster} / {len(legs)}"
+
+
 def _lp2d(df: pd.DataFrame) -> tuple[str, str]:
     """Vertex count of the Ch2 slice and whether the M2 optimum is one of the vertices."""
     cols = ["Point", "t entrant (h)", "t sortant (h)"]
@@ -156,6 +178,7 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
             "e3_choice",
             "e3_h_max_sweep",
             "e4_totals_calm",
+            "e4_speeds_calm",
             "e5_summary",
             "e5_ports",
             "e6_sensitivity",
@@ -197,6 +220,7 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
     )
     for key, price in (("e4_total_eua_0", EUA_LOW), ("e4_total_eua_150", EUA_HIGH)):
         n[key] = _num(_cell(eua, "Coût total (€)", (prices - price).abs() < 1e-9), 0, "€")
+    n["e4_half_legs_faster"] = _half_legs_faster(t["e4_speeds_calm"])
 
     summary = t["e5_summary"]
     zones = _row(summary, "Ablation", "Zones")
