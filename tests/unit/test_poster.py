@@ -1,0 +1,221 @@
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import pytest
+from plotly.offline import get_plotlyjs
+
+from cruise.poster import PosterInputError, build_poster, fr_num, poster_numbers
+from cruise.poster.__main__ import main
+from cruise.poster.build import FIGURES, figure_div
+
+pytestmark = pytest.mark.unit
+
+CFG = {
+    "title": "Titre du poster de test",
+    "subtitle": "Sous-titre de test",
+    "author": "Bacem Ben Hamad",
+    "affiliation": "ESSAI",
+    "date": "Décembre 2026",
+    "supervisor": "",
+}
+HEADINGS = [
+    "Question de recherche",
+    "Données et graphe de connaissances",
+    "Modèles",
+    "Résultats",
+    "Limites et pistes",
+    "Références et sources",
+]
+NAN = float("nan")
+
+
+def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
+    """Minimal experiment CSVs; the values differ from the real batch on purpose."""
+    totals = pd.DataFrame(
+        {
+            "Scénario": ["calm", "calm", "jul_2025", "mistral_2025_03", "mistral_2025_03"],
+            "Plan": ["Publié", "M2", "M2", "Publié", "M2"],
+            "Écart total (%)": [NAN, -1.2345, -0.5, NAN, -0.25],
+            "Statut": ["ok", "ok", "ok", "ok", "ok"],
+        }
+    )
+    if drop_mistral:
+        totals = totals.iloc[:4]
+    return {
+        "e0_legs": pd.DataFrame(
+            {"Paire": ["A → B", "B → C", "C → A"], "Dans ±8 %": [1, 1, 0]}
+        ).astype({"Dans ±8 %": bool}),
+        "e1_totals": totals,
+        "e1_published_safety": pd.DataFrame(
+            {
+                "Scénario": ["calm", "calm"],
+                "Hs max (m)": [1.5, 3.456],
+                "Dans les limites": [True, False],
+            }
+        ),
+        "e2_bracket": pd.DataFrame(
+            {"Méthode": ["PL", "OPT", "DAG"], "Encadrement vérifié": [True] * 3}
+        ),
+        "e2_lp2d": pd.DataFrame(
+            {
+                "Point": ["Sommet 1", "Sommet 2", "Sommet 3", "Optimum M2", "Minimum de la grille"],
+                "t entrant (h)": [1.0, 2.0, 1.0, 1.0, 1.0],
+                "t sortant (h)": [1.0, 1.0, 2.0, 2.0, 2.0],
+                "Coût total (€)": [30.0, 20.0, 10.0, 10.0, 10.0],
+            }
+        ),
+        "e3_choice": pd.DataFrame(
+            {"Mesure choisie": ["Sauter X"], "Hs max (m)": [2.5], "Retard max (h)": [1.75]}
+        ),
+        "e4_totals_calm": pd.DataFrame(
+            {"EUA (€/t)": [0.0, 75.0, 150.0], "Coût total (€)": [1000.4, 1500.0, 123456.7]}
+        ),
+        "e5_summary": pd.DataFrame(
+            {
+                "Ablation": ["Filtre portuaire", "φ ETS uniforme", "Zones"],
+                "Violations": [1, 0, 7],
+                "Erreur de coût (€)": [NAN, 4321.6, -5.0],
+                "Alertes manquées": [1, 0, 11],
+                "Alertes manquées nettes": [1, 0, 2],
+            }
+        ),
+        "e5_ports": pd.DataFrame(
+            {"Port fermé": ["A", "B", "C", "D"], "Choix incompatible": [True, False, True, False]}
+        ),
+        "e6_sensitivity": pd.DataFrame(
+            {"Perturbation": ["a", "b", "c"], "τ de Kendall": [1.0, 0.8571, 0.9]}
+        ),
+    }
+
+
+def _write_inputs(d: Path, skip: tuple[str, ...] = (), drop_mistral: bool = False) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    for stem, df in _tables(drop_mistral).items():
+        if f"{stem}.csv" not in skip:
+            df.to_csv(d / f"{stem}.csv", index=False)
+    for key in FIGURES:
+        if f"{key}.json" not in skip:
+            go.Figure(go.Scatter(x=[0, 1], y=[0, 1], name=key)).write_json(d / f"{key}.json")
+    return d
+
+
+def test_fr_num_formats():
+    assert fr_num(-0.9152, 2) == "\u22120,92"
+    assert fr_num(607529.43, 0) == "607\u202f529"
+    assert fr_num(3.96, 2) == "3,96"
+    assert fr_num(-0.001, 2) == "0,00"
+    assert fr_num(NAN, 2) == "—"
+
+
+def test_poster_numbers_from_csv(tmp_path):
+    n = poster_numbers(_write_inputs(tmp_path))
+    assert n["e0_legs_ok"] == "2 / 3"
+    assert n["e1_gain_calm"] == "\u22121,23 %"
+    assert n["e1_gain_jul_2025"] == "\u22120,50 %"
+    assert n["e1_gain_mistral_2025_03"] == "\u22120,25 %"
+    assert n["e1_pub_hs_max"] == "3,46 m" and n["e1_pub_in_limits"] == "1 / 2"
+    assert n["e2_bracket_ok"] == "vérifié" and n["e2_rows"] == "3"
+    assert (n["e3_measure"], n["e3_hs_max"], n["e3_delay_max"]) == ("Sauter X", "2,50", "1,75")
+    assert n["e4_total_eua_0"] == "1\u202f000 €" and n["e4_total_eua_150"] == "123\u202f457 €"
+    assert (n["e5_violations"], n["e5_net_alerts"]) == ("7", "2")
+    assert n["e5_ets_error"] == "4\u202f322 €"
+    assert n["e5_incompatible"] == "2 / 4"
+    assert n["e6_tau_min"] == "0,86" and n["e6_rows"] == "3"
+    assert n["e2_lp2d_vertices"] == "3" and n["e2_lp2d_opt_vertex"] == "oui"
+
+
+def test_poster_numbers_missing_row_is_dash(tmp_path):
+    exp = _write_inputs(tmp_path, drop_mistral=True)
+    zones = pd.DataFrame({"Ablation": ["Zones"], "Violations": [NAN]})
+    zones.to_csv(exp / "e5_summary.csv", index=False)
+    n = poster_numbers(exp)
+    assert n["e1_gain_mistral_2025_03"] == "—"
+    assert n["e1_gain_calm"] == "\u22121,23 %"
+    assert n["e5_violations"] == "—"  # empty cell
+    assert n["e5_net_alerts"] == "—"  # column absent (P10-era table)
+    assert n["e5_ets_error"] == "—"  # row absent
+
+
+def test_build_poster_missing_file_names_it(tmp_path):
+    exp = _write_inputs(tmp_path / "exp", skip=("e2_lp2d.json",))
+    with pytest.raises(PosterInputError) as err:
+        build_poster(exp, tmp_path / "out", CFG)
+    assert "e2_lp2d.json" in str(err.value) and "make experiments" in str(err.value)
+
+
+def test_poster_numbers_missing_csv_names_it(tmp_path):
+    exp = _write_inputs(tmp_path, skip=("e5_ports.csv",))
+    with pytest.raises(PosterInputError, match="e5_ports.csv.*make experiments"):
+        poster_numbers(exp)
+
+
+def test_cli_missing_input_one_line(tmp_path, capsys):
+    assert main(["--exp-dir", str(tmp_path / "absent")]) == 1
+    out, err = capsys.readouterr()
+    assert len(out.strip().splitlines()) == 1 and "make experiments" in out
+    assert "Traceback" not in out + err
+
+
+def test_cli_writes_the_poster(tmp_path, capsys):
+    exp = _write_inputs(tmp_path / "exp")
+    assert main(["--exp-dir", str(exp), "--out", str(tmp_path / "out")]) == 0
+    assert (tmp_path / "out" / "poster.html").exists()
+    assert "poster.html" in capsys.readouterr().out
+
+
+def test_build_poster_sections_and_page(tmp_path):
+    path = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG)
+    assert path == tmp_path / "out" / "poster.html"
+    html = path.read_text(encoding="utf-8")
+    assert "size: 841mm 1189mm" in html
+    positions = [html.find(f"<h2>{h}</h2>") for h in HEADINGS]
+    assert -1 not in positions and positions == sorted(positions)
+    assert CFG["title"] in html and CFG["author"] in html
+    assert "MSC Meraviglia" in html and "Livourne" in html  # ship and itinerary from seed/
+
+
+def test_build_poster_supervisor_only_when_set(tmp_path):
+    exp = _write_inputs(tmp_path / "exp")
+    html = build_poster(exp, tmp_path / "a", CFG).read_text(encoding="utf-8")
+    assert "Encadrement :" not in html  # « Encadrement » alone is the E2 caption
+    cfg = {**CFG, "supervisor": "Mme Exemple"}
+    html = build_poster(exp, tmp_path / "b", cfg).read_text(encoding="utf-8")
+    assert "Encadrement : Mme Exemple" in html
+
+
+def test_build_poster_offline(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    js = get_plotlyjs()
+    banner = next(line for line in js.splitlines() if "plotly.js v" in line)
+    assert html.count(banner) == 1
+    # The inlined library holds link strings in its code (map tiles, logo), not page links.
+    page = html.replace(js, "")
+    for pattern in ('src="http', "src='http", 'href="http', "href='http", "<script src", "<link"):
+        assert pattern not in page
+    assert html.count('class="plotly-graph-div"') == 5
+
+
+def test_build_poster_uses_fixture_numbers_not_real_ones(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    assert "\u22121,23 %" in html
+    assert "\u22120,92 %" not in html
+    assert "Sauter X" in html and "123\u202f457 €" in html
+
+
+def test_figure_div_french_labels(tmp_path):
+    fig = go.Figure(
+        [
+            go.Scatter(x=["J = 3", "Δ = 7.5 min"], y=[1.0, 2.0], name="a"),
+            go.Scatter(x=[1.0, 2.0], y=[3.0, 4.0], mode="markers+text", text=["3180.4 €/h", "-2"]),
+        ]
+    )
+    fig.update_xaxes(categoryorder="array", categoryarray=["J = 3", "Δ = 7.5 min"])
+    fig.write_json(tmp_path / "e2_bracket_calm.json")
+    html = figure_div(tmp_path, "e2_bracket_calm")
+    assert "7,5 min" in html and "7.5 min" not in html
+    assert "180,4" in html and "3180.4" not in html

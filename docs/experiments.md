@@ -480,6 +480,13 @@ Every figure is also written as Plotly JSON (`e<N>_<key>.json`); the poster rest
 
 **Browser check.** `e2_bracket_calm.html`, `e1_pareto_calm.html` and `e5_routes_zones.html` were opened in a browser: they render offline with 0 network requests other than the local file, and their titles and axes are in French. The E5 map now has a title and draws the no-go zone, and the E3 map has a title but draws no zone; that check was made before the change, and the other HTML files are byte-identical to the previous batch's (`cmp`, see Run). `e2_lp2d.html` was rendered offline with headless Edge (own profile) at 1200 × 900: the triangle, the contour bands with their labels, the four legend entries, the M2 star and the French titles and axes show.
 
+**Poster (P11).** After `make experiments`:
+
+- `make poster` runs in Docker with no Neo4j. It reads the experiment CSV and JSON files in `outputs/experiments/` and the seed files, and writes `outputs/poster/poster.html`: one French A0 portrait page, about 5.2 MB, with plotly.js inlined once and no network request. Every number on it comes from those files at build time. A missing input stops the build with one line naming the file and exit code 1.
+- `make poster-pdf` prints that page to `outputs/poster/poster.pdf` with the host's Microsoft Edge in headless mode (`--print-to-pdf`). Edge uses its own profile, `outputs/poster/.edge-profile`, so an Edge window the user already has open does not get in the way. Run from Git Bash, `msedge.exe` can return before the file exists, so the recipe waits until the PDF is written and its size stops changing.
+
+Check on 2026-12-20, with 7 of the user's Edge processes running (still 7 afterwards, and no headless process left): the PDF has 1 page of 2383.9 × 3370.1 pt (A0), its fonts are embedded (Segoe UI, Cambria Math, Consolas), and a 15 dpi render shows the five figures with nothing cut off.
+
 ## Deviations from the spec table
 
 - E4: hybrid scrubber only (the 2024 `open_loop` run waits for the Q9 fix).

@@ -3,8 +3,14 @@ DC  = docker compose -f docker/docker-compose.yml --env-file .env
 RUN = $(DC) run --rm
 DEV = $(RUN) --no-deps dev
 EXP ?=
+# Host Edge prints the poster (decision D1); its own profile keeps it off an open Edge session.
+EDGE ?= C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
+POSTER_DIR = $(CURDIR)/outputs/poster
+EMPTY :=
+SPACE := $(EMPTY) $(EMPTY)
+POSTER_URL = file:///$(subst $(SPACE),%20,$(POSTER_DIR))/poster.html
 
-.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare experiments shell
+.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare experiments poster poster-pdf shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -71,6 +77,23 @@ compare:      ## compare two saved runs: make compare ARGS="<run_a> <run_b>" (or
 # make experiments [EXP="E1 E3"] — E0–E6 tables and figures in outputs/experiments/
 experiments:  ## validation experiments E0–E6 (after make up and make seed)
 	$(RUN) dev uv run python -m cruise.experiments $(EXP)
+
+poster:       ## A0 poster HTML in outputs/poster/ (after make experiments)
+	$(DEV) uv run python -m cruise.poster   # no Neo4j needed
+
+poster-pdf:   ## print outputs/poster/poster.html to poster.pdf with host Edge (after make poster)
+	@test -f "$(POSTER_DIR)/poster.html" || { echo "outputs/poster/poster.html absent : lancez make poster"; exit 1; }
+	rm -f "$(POSTER_DIR)/poster.pdf"
+	MSYS_NO_PATHCONV=1 "$(EDGE)" --headless=new --disable-gpu --no-first-run --no-pdf-header-footer \
+		--user-data-dir="$(POSTER_DIR)/.edge-profile" --virtual-time-budget=20000 \
+		--print-to-pdf="$(POSTER_DIR)/poster.pdf" "$(POSTER_URL)"
+	@# msedge.exe returns before the PDF is written: wait for the file, then for its size to settle.
+	@pdf="$(POSTER_DIR)/poster.pdf"; i=0; \
+	while [ ! -s "$$pdf" ] && [ $$i -lt 120 ]; do sleep 1; i=$$((i+1)); done; \
+	test -s "$$pdf" || { echo "Edge n'a pas écrit outputs/poster/poster.pdf en 120 s"; exit 1; }; \
+	prev=-1; size=$$(wc -c < "$$pdf"); \
+	while [ "$$size" != "$$prev" ]; do prev=$$size; sleep 1; size=$$(wc -c < "$$pdf"); done; \
+	echo "PDF : outputs/poster/poster.pdf ($$size octets, $$i s)"
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash

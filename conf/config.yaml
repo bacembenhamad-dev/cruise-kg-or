@@ -86,3 +86,13 @@ experiments:
   lp_slice_call: LGO   # stay of the E2 two-leg slice (Ch2 figure)
   lp_slice_grid: 81   # grid points per axis of its cost contours
   closures: [BCN, LGO, PMO, NAP, LIV]   # ports closed one at a time in E5 [H] assumed, no closure data
+
+poster:
+  title: "Graphe de connaissances et recherche opérationnelle pour la navigation d'un paquebot"
+  subtitle: "MSC Meraviglia — Marseille aller-retour, 7 nuits, départ le 20 juillet 2026"
+  author: "Bacem Ben Hamad"
+  affiliation: "ESSAI — 2ᵉ année — Recherche opérationnelle"
+  date: "Décembre 2026"
+  supervisor: ""            # printed only when set
+  experiments_dir: outputs/experiments
+  out_dir: outputs/poster

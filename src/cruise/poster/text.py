@@ -1,0 +1,342 @@
+"""French wording of the poster. No data value is typed here: they come from the CSVs and seed/.
+
+Placeholders `{key}` are filled by `build.py` from `poster_numbers` and the seed loaders.
+Sources: spec §1.1 (question, verbatim), §4 (models), §5 (KG), §6 (multi-objective), §9.1
+(conclusions, verbatim), §12 (limits, in `cruise.app.texts`), §13 (references);
+`docs/experiments.md` (results).
+"""
+
+from typing import NamedTuple
+
+HEADINGS: dict[str, str] = {
+    "question": "Question de recherche",
+    "data": "Données et graphe de connaissances",
+    "models": "Modèles",
+    "results": "Résultats",
+    "limits": "Limites et pistes",
+    "references": "Références et sources",
+}
+
+# Spec §1.1, verbatim.
+QUESTION = (
+    "Dans quelle mesure le couplage d'un graphe de connaissances maritime (navire, ports, "
+    "réglementation, météo) avec les méthodes de RO du cours — plus courts chemins et "
+    "programmation linéaire avec dualité — améliore-t-il la décision de navigation d'un "
+    "paquebot sur une croisière réelle de 7 nuits en Méditerranée occidentale, par rapport au "
+    "planning publié et par rapport à une optimisation sans contexte ?"
+)
+DECISIONS = (
+    "<b>Décisions</b> : route entre deux ports, heures et donc vitesse de chaque leg dans les "
+    "créneaux portuaires, mesure de reprise en cas de perturbation ; arbitrage coût (carburant "
+    "+ EU ETS), sécurité, confort, temps à terre."
+)
+
+STATUS_TAGS: dict[str, str] = {"verified": "[F]", "calculated": "[C]", "assumed": "[H]"}
+UNITS: dict[str, str] = {
+    "MW/kn^3": "MW/kn³",
+    "EUR/tCO2": "€/t CO₂",
+    "EUR/h": "€/h",
+    "1/m^2": "m⁻²",
+    "-": "",
+}
+PORT_NAMES: dict[str, str] = {
+    "MRS": "Marseille",
+    "BCN": "Barcelone",
+    "LGO": "La Goulette",
+    "PMO": "Palerme",
+    "NAP": "Naples",
+    "LIV": "Livourne",
+}
+
+SHIP = (
+    '<b>Navire</b> <span class="tag">[F]</span> : {name} (IMO {imo}), longueur hors-tout '
+    "{loa} m, jauge brute {gt} GT, {pax_double} passagers en occupation double ({pax_max} au "
+    "maximum)."
+)
+ITINERARY = '<b>Itinéraire publié</b> <span class="tag">[F]</span> : {ports}.'
+SOURCES = (
+    "<b>Sources</b> : navire — Bureau Veritas, Wikipedia (BV Fleet), CruiseMapper ; horaires — "
+    "Cruisebound ; distances — NGA Pub. 151 ; ports — MedCruise, Global Ports Holding, "
+    "CruiseMapper ; réglementation — textes OMI, UE, France, Espagne, Italie ; côtes — Natural "
+    "Earth ; aires marines italiennes — OpenStreetMap. <b>Météo figée</b> (Open-Meteo) : "
+    "{scenarios} ; champs historiques rejoués aux dates de la croisière "
+    '<span class="tag">[H]</span>.'
+)
+ENERGY = (
+    "<b>Modèle énergétique</b> (diesel-électrique) : aucune consommation publique "
+    '<span class="tag">[NV]</span>, d\'où P(v) = P<sub>h</sub> + k·v<sup>n</sup> et '
+    "carburant = SFOC × énergie ; {params}."
+)
+ENERGY_PARAMS: tuple[tuple[str, str], ...] = (
+    ("k_prop", "k"),
+    ("n_exp", "n"),
+    ("p_hotel_mw", "P<sub>h</sub>"),
+    ("sfoc_t_per_mwh", "SFOC"),
+)
+KG_CAPTION = "Schéma Neo4j : labels du cours (bleu) et labels ajoutés pour les modèles (orange, *)."
+KG_FEEDS = (
+    "<b>Le KG alimente les modèles</b> : ports compatibles (Q1) → M3 ; φ ETS par leg (Q2) → M1, "
+    "M2 ; zones (Q3) → alertes ; situation → mesures (Q6) → M3 ; provenance (Q7) → panneau "
+    "« Hypothèses & sources ». Q1 signale le conflit de sources sur le tirant d'eau de "
+    "La Goulette."
+)
+
+
+class ModelBox(NamedTuple):
+    """One model box: title, course chapter, HTML equations, notes, seed parameters, figure."""
+
+    key: str
+    title: str
+    chapter: str
+    equations: tuple[str, ...]
+    notes: tuple[str, ...]
+    params: tuple[tuple[str, str, str], ...] = ()  # (parameters.csv name, label, separator)
+    figure: str = ""
+    figure_title: str = ""  # title of the continuation box when the figure sits apart
+    figure_chapter: str = ""
+
+
+MODELS: tuple[ModelBox, ...] = (
+    ModelBox(
+        "m1",
+        "M1 — Routage météo d'un leg (Moore-Dijkstra)",
+        "Ch7",
+        (
+            "c<sub>u</sub> = (p<sub>k</sub> + <span class=up>EF</span>·P<sub>EUA</sub>·"
+            "φ<sub>k</sub>)·<span class=up>SFOC</span>·k·ρ<sub>u</sub>·d<sub>u</sub>·"
+            "v̄<sup>n−1</sup> + λ<sub>C</sub>·(d<sub>u</sub>/v̄)·𝟙[H<sub>u</sub> &gt; "
+            "H<sup>comf</sup>], ρ<sub>u</sub> = 1 + κH<sub>u</sub><sup>2</sup>",
+            "U′ = {u ∈ U : H<sub>u</sub> ≤ H<sup>safe</sup>, W<sub>u</sub> ≤ W<sup>safe</sup>, "
+            "u hors des aires marines italiennes et de leur zone tampon}",
+        ),
+        (
+            "Sécurité et droit = élagage d'arcs, pas une pénalité ; c<sub>u</sub> ≥ 0 ⇒ Dijkstra "
+            "valide. Écrit à la main (tas binaire), vérifié par NetworkX et Bellman-Ford ; point "
+            "fixe avec M2 sur les heures de passage.",
+        ),
+        (
+            ("h_safe_m", "H<sup>safe</sup>", " = "),
+            ("w_safe_kn", "W<sup>safe</sup>", " = "),
+            ("h_comf_m", "H<sup>comf</sup>", " = "),
+            ("kappa_wave_per_m2", "κ", " = "),
+        ),
+    ),
+    ModelBox(
+        "m2",
+        "M2 — Horaires et vitesses : PL + dualité",
+        "Ch1–Ch6",
+        (
+            "f<sub>k</sub>(t) = <span class=up>SFOC</span>·k·d<sub>k</sub><sup>n</sup>·"
+            "t<sup>1−n</sup> <span class=up>(convexe, décroissante)</span>",
+            "y<sub>k</sub> ≥ f<sub>k</sub>(τ<sub>k,j</sub>) + f′<sub>k</sub>(τ<sub>k,j</sub>)·"
+            "(t<sub>k</sub> − τ<sub>k,j</sub>), j = 1..J",
+            "<span class=up>min</span> ∑<sub>k</sub> c(φ<sub>k</sub>)(y<sub>k</sub> + "
+            "h<sub>k</sub>) + ∑<sub>i</sub> c(φ<sub>i</sub><sup>berth</sup>) h<sub>i</sub> − "
+            "∑<sub>i</sub> w<sub>i</sub>(D<sub>i</sub> − A<sub>i</sub>)",
+            "A<sub>k</sub> = D<sub>k−1</sub> + t<sub>k</sub> ; d<sub>k</sub>/v<sub>k</sub>"
+            "<sup>max</sup> ≤ t<sub>k</sub> ≤ d<sub>k</sub>/v<sup>min</sup> ; a<sub>i</sub>"
+            "<sup>−</sup> ≤ A<sub>i</sub> ≤ a<sub>i</sub><sup>+</sup> ; b<sub>i</sub><sup>−</sup>"
+            " ≤ D<sub>i</sub> ≤ b<sub>i</sub><sup>+</sup> ; D<sub>i</sub> − A<sub>i</sub> ≥ "
+            "s<sub>i</sub><sup>min</sup>",
+        ),
+        (
+            "Tangentes : sous-estimation bornée de f<sub>k</sub>. Contraintes « ≥ » (créneaux, "
+            "escale minimale) ⇒ Phase I / Big M (Ch6). HiGHS, vérifié par un simplexe tableau "
+            "maison (Phase I/II, règle de Bland, Ch3–Ch4).",
+            "Dual π<sub>i</sub> de D<sub>i</sub> − A<sub>i</sub> ≥ s<sub>i</sub><sup>min</sup> = "
+            "€ par heure d'escale en plus (Ch5). φ<sub>k</sub> lu dans le KG (Q2) : couverture "
+            "ETS réduite vers et depuis la Tunisie.",
+        ),
+        (
+            ("window_tol_h", "créneaux publiés", " ± "),
+            ("v_min_kn", "v<sup>min</sup>", " = "),
+            ("eua_eur", "P<sub>EUA</sub>", " = "),
+        ),
+        "e2_lp2d",
+        "M2 — Lecture géométrique du PL",
+        "Ch2",
+    ),
+    ModelBox(
+        "dag",
+        "M2-DAG — Horaires par plus court chemin (rangs)",
+        "Ch7–Ch8",
+        (
+            "(i−1, <span class=up>dep</span>, τ) → (i, <span class=up>arr</span>, τ′) si "
+            "d<sub>k</sub>/(τ′ − τ) ∈ [v<sup>min</sup>, v<sub>k</sub><sup>max</sup>], "
+            "<span class=up>coût</span> c<sup>sail</sup>(τ, τ′)",
+            "(i, <span class=up>arr</span>, τ) → (i, <span class=up>dep</span>, τ″) si "
+            "τ″ − τ ≥ s<sub>i</sub><sup>min</sup>, <span class=up>coût</span> "
+            "−w<sub>i</sub>(τ″ − τ)",
+            "<span class=up>PL</span><sub>tangentes</sub> ≤ <span class=up>OPT</span>"
+            "<sub>continu</sub> ≤ <span class=up>DAG</span><sub>Δ</sub>",
+        ),
+        (
+            "Instants au pas Δ ; le temps croît le long des arcs ⇒ graphe sans circuit : plus "
+            "court chemin par rangs exact en O(|U|), vérifié par Bellman-Ford (Ch8). Arcs "
+            "d'escale négatifs dès que w<sub>i</sub> &gt; 0 ⇒ pas de Dijkstra. Coûts non "
+            "convexes admis : taxe de croisière de Barcelone en escalier.",
+        ),
+        (("shore_value_eur_per_h", "w<sub>i</sub>", " = "),),
+    ),
+    ModelBox(
+        "m3",
+        "M3 — Reprise de planning (énumération exacte)",
+        "Ch1 + énumération",
+        ("sécurité ≻ conformité ≻ escales perdues ≻ escales changées ≻ coût",),
+        (
+            "Une Situation du KG (tempête, port fermé, conflit de tirant d'eau) déclenche les "
+            "options de ses Measure (Q6) : conserver, retarder, réduire l'escale, sauter, "
+            "substituer par un port compatible (Q1), permuter. Chaque option = M1 + M2-DAG, "
+            "infaisable si une contrainte dure tombe ; choix lexicographique ci-dessus, exact "
+            "sur l'ensemble d'options défini et seulement sur lui.",
+        ),
+    ),
+    ModelBox(
+        "eps",
+        "Multi-objectif — ε-contrainte",
+        "Ch5",
+        (
+            "<span class=up>min</span> f<sub>1</sub> <span class=up>s.c.</span> f<sub>2</sub> ≥ "
+            "ε, f<sub>2</sub> = ∑<sub>i</sub>(D<sub>i</sub> − A<sub>i</sub>)",
+        ),
+        (
+            "f<sub>1</sub> = coût carburant + ETS (€), f<sub>2</sub> = heures à terre. Chaque ε "
+            "est un PL ; le dual de la contrainte ε est la pente du front de Pareto (€ par heure "
+            "à terre). Sécurité = contrainte dure ; CO₂ proportionnel au carburant ⇒ indicateur.",
+        ),
+        figure="e1_pareto_calm",
+    ),
+)
+
+CAPTIONS: dict[str, str] = {
+    "e2_lp2d": (
+        "Coupe du PL M2 à deux legs autour de La Goulette : bornes de vitesse, créneaux et "
+        "escale minimale découpent {shape} ; contours = coût exact ; l'étoile est l'optimum "
+        "M2{vertex}."
+    ),
+    "e1_pareto_calm": (
+        "E1 — Front de Pareto coût / heures à terre (scénario calme), étiquettes : pente duale "
+        "en €/h."
+    ),
+    "e3_routes": (
+        "Carte — E3, tempête (Mistral rejoué) : route publiée et route de la mesure retenue "
+        "{e3_measure}."
+    ),
+    "e2_bracket_calm": (
+        "Encadrement — E2, scénario calme : écart à OPT du PL (J tangentes) et du DAG (pas Δ)."
+    ),
+    "e5_routes_zones": (
+        "Ablation — E5 : routes avec le contexte complet et sans les zones du KG ; zone "
+        "interdite IT_MPA en rouge."
+    ),
+}
+SHAPE_TRIANGLE = "un triangle"
+SHAPE_POLYGON = "un polygone à {n} sommets"
+SHAPE_UNKNOWN = "un polygone"
+VERTEX_YES = ", l'un de ses sommets"
+
+RESULTS_INTRO = (
+    "Valeurs lues dans les sorties de <code>make experiments</code> : résultats du modèle sous "
+    "ses hypothèses ; « — » = valeur absente."
+)
+RESULTS_COLUMNS = ("Exp.", "Résultat mesuré", "Conclusion légitime (spec)")
+
+
+class ResultRow(NamedTuple):
+    """One row of the results table: experiment, measured template, spec §9.1 conclusion."""
+
+    exp: str
+    name: str
+    measured: str
+    conclusion: str
+
+
+RESULTS: tuple[ResultRow, ...] = (
+    ResultRow(
+        "E0",
+        "Calibration",
+        "Legs dans la tolérance de Pub. 151 : {e0_legs_ok}.",
+        "le modèle est plausible, <b>pas</b> validé contre la réalité du navire",
+    ),
+    ResultRow(
+        "E1",
+        "Publié vs optimisé",
+        "M2 vs publié : {e1_gain_calm} (calme), {e1_gain_jul_2025} (juillet), "
+        "{e1_gain_mistral_2025_03} (Mistral), sous la littérature ; legs publiés dans les "
+        "limites : {e1_pub_in_limits} (Hs max {e1_pub_hs_max}).",
+        "gain <b>sous les hypothèses du modèle</b>",
+    ),
+    ResultRow(
+        "E2",
+        "Encadrement",
+        "PL ≤ OPT ≤ DAG {e2_bracket_ok} sur {e2_rows} lignes.",
+        "cohérence mathématique des deux méthodes",
+    ),
+    ResultRow(
+        "E3",
+        "Tempête (Mistral rejoué)",
+        "Mesure retenue : {e3_measure} ; Hs max {e3_hs_max_u}, retard max {e3_delay_max_u}.",
+        "valeur de la prise en compte de la météo <b>dans ce scénario</b>",
+    ),
+    ResultRow(
+        "E4",
+        "Réglementation",
+        "Coût total (calme) : {e4_total_eua_0} à EUA {eua_low} €/t → {e4_total_eua_150} à "
+        "{eua_high} €/t.",
+        "sensibilité de la décision aux règles",
+    ),
+    ResultRow(
+        "E5",
+        "Ablation du contexte (KG)",
+        "Sans zones : {e5_violations} legs en zone interdite, {e5_net_alerts} alertes "
+        "manquées nettes ; φ uniforme : erreur ETS {e5_ets_error} ; sans filtre portuaire : "
+        "{e5_incompatible} choix incompatibles.",
+        "valeur du <b>contexte</b> (pas du SGBD)",
+    ),
+    ResultRow(
+        "E6",
+        "Sensibilité",
+        "τ de Kendall minimal du classement M3 : {e6_tau_min} ({e6_rows} lignes, base comprise).",
+        "robustesse des recommandations",
+    ),
+)
+
+LIMITS_TITLE = "Limites"
+LEADS_TITLE = "Pistes"
+
+
+class Reference(NamedTuple):
+    """One reference of spec §13 and what it is used for here (spec §2.5)."""
+
+    authors: str
+    year: str
+    note: str
+    doi: str
+
+
+REFERENCES: tuple[Reference, ...] = (
+    Reference(
+        "Peng et al.", "2024", "KG de décision, Neo4j", "10.12305/j.issn.1001-506X.2024.12.20"
+    ),
+    Reference(
+        "Deryck et al.", "2019", "règle → contrainte → optimiseur", "10.1007/978-3-030-31095-0_4"
+    ),
+    Reference(
+        "Fagerholt, Laporte & Norstad",
+        "2010",
+        "horaires sur graphe acyclique",
+        "10.1057/jors.2009.77",
+    ),
+    Reference("Hvattum et al.", "2013", "vitesse, problème convexe", "10.1002/net.21503"),
+    Reference("Huotari et al.", "2021", "vitesse sur horaire fixe", "10.3390/jmse9070730"),
+    Reference("Brouer et al.", "2013", "reprise de planning", "10.1016/j.ejor.2012.08.016"),
+    Reference("Haimes et al.", "1971", "ε-contrainte", "10.1109/TSMC.1971.4308298"),
+    Reference("Mannarini et al.", "2024", "VISIR-2, routage météo", "10.5194/gmd-17-4355-2024"),
+)
+ATTRIBUTIONS = (
+    "<b>Données</b> : météo Open-Meteo (CC BY 4.0) ; Copernicus Marine Service, "
+    "DOI 10.48670/mds-00373 ; distances NGA Pub. 151 ; côtes Natural Earth ; aires marines "
+    "italiennes © contributeurs OpenStreetMap (ODbL)."
+)
+LEGEND = "[F] vérifié · [H] hypothèse · [C] calcul · [NV] non vérifié"
+SUPERVISOR = "Encadrement : {supervisor}"
