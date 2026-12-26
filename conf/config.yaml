@@ -95,6 +95,6 @@ poster:
   author: "Bacem Ben Hamad"
   affiliation: "ESSAI — 2ᵉ année — Recherche opérationnelle"
   date: "Décembre 2026"
-  supervisor: "Mme Ines Tej"  # printed only when set
+  supervisor: "Mme Ines Abdeljaoued-Tej"  # printed only when set
   experiments_dir: outputs/experiments
   out_dir: outputs/poster

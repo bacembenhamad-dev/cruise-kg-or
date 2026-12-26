@@ -2,7 +2,7 @@
 
 Decision support for the navigation of one cruise ship. A Neo4j knowledge graph of the ship, its ports and the regulations, together with frozen weather data, feeds operations-research models: weather routing by shortest path, schedule and speed by linear programming with duality and by a time-graph shortest path, ε-constraint Pareto fronts, and schedule recovery.
 It runs on one real itinerary, the 7-night Western Mediterranean cruise of MSC Meraviglia from Marseille on 2026-07-20, and is shown in a French Streamlit dashboard, seven validation experiments and an A0 poster.
-Everything runs in Docker. ESSAI (2nd year) *Recherche opérationnelle* project by Bacem Ben Hamad, due 2026-12-30, also a portfolio piece.
+Everything runs in Docker. ESSAI (2nd year) *Recherche opérationnelle* project by Bacem Ben Hamad, due 2026-12-27, also a portfolio piece.
 
 **Live dashboard:** https://cruise-kg-or.streamlit.app (in French). After 12 hours without a visit it sleeps: press the button on the page to wake it.
 
