@@ -50,6 +50,16 @@ def test_app_starts_on_the_ship_page_even_without_neo4j(monkeypatch):
     assert at.sidebar.selectbox(key="egcs").value == "hybrid"
 
 
+def test_cloud_entry_point_starts_the_same_app(monkeypatch):
+    def down(*a, **k):
+        raise RuntimeError("Neo4j injoignable")
+
+    monkeypatch.setattr("cruise.kg.driver.get_driver", down)
+    at = AppTest.from_file(str(APP.parents[2] / "streamlit_app.py"), default_timeout=60).run()
+    assert not at.exception
+    assert at.title[0].value == "Fiche navire"
+
+
 def test_delta_text_drops_zero_deltas_at_the_displayed_precision():
     from cruise.app.ui import delta_text
 

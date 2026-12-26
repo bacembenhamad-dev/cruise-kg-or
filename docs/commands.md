@@ -22,6 +22,7 @@ Set `NEO4J_PASSWORD` in `.env` first, then `make build`, `make up` and `make see
 | `make recover SCENARIO=<id> ARGS="--closed BCN --situation DRAFT_CONFLICT --h-max 4.0"` | Reprise de planning M3 (P8), after `make up` and `make seed` (Q1, Q6, Q11 from Neo4j; reads the graph, writes no run): detects the situations, then for each solved situation prints the option table and the lexicographic choice + `outputs/recover_<id>[_hmax<M>][_<egcs>]_<SITUATION>_<PORT>_{options,schedule}.csv`; `--closed P [P ...]` declares closed ports (scenario input **[H]**), `--situation S [S ...]` sets the situations to solve (default `STORM_LEG PORT_CLOSED`; `DRAFT_CONFLICT` is solved only when listed), plus `--h-max`, `--egcs`, `--step-min`, `--w` as for `make dag`; exit 0 when the run completes (even if no option is feasible), 1 on a weather snapshot error, 2 on a bad `--closed`. See "M3" below |
 | `make compare ARGS="<run_a> <run_b>"` | Two saved runs side by side (parameters, totals, legs, value of an hour); `ARGS=--list` lists the saved runs |
 | `make experiments [EXP="E0 E2"]` | Validation experiments E0–E6 (P10), after `make up` and `make seed`; reads the graph, writes no run: per experiment `outputs/experiments/e<N>.md`, a CSV per table and an offline HTML per figure. `EXP` runs a subset (only its files are rewritten); an unknown name exits 2; Neo4j down, a refused password or an empty graph exits 1 before any experiment; a model failure escaping an experiment exits 1 after the others ran. See "Experiments (P10)" below |
+| `make seed-aura` | Loads the graph and the saved runs of the online dashboard into Neo4j Aura; needs `aura.env`. See "Online dashboard" below |
 | `make shell` | Bash inside the dev container |
 | `make poster` | A0 poster (P11), after `make experiments`; no Neo4j: reads the experiment CSV and JSON files and the seed, writes `outputs/poster/poster.html`. See "Poster (P11)" below |
 | `make poster-pdf` | Prints that page to `outputs/poster/poster.pdf` with the host's Microsoft Edge in headless mode, after `make poster`; needs a POSIX shell (Git Bash on Windows) and fails unless the PDF has exactly one page. See "Poster (P11)" below |
@@ -225,12 +226,12 @@ make experiments EXP="E0 E2"     # a subset
 | Exp. | What it runs |
 |---|---|
 | E0 | Sea graph and M1 calm routes against Pub. 151; calm fuel at 15 and 21.8 kn against spec §2.2 |
-| E1 | Published vs M2 plan on `calm`, `jul_2025`, `mistral_2025_03`, each published plan re-checked at its published hours; the calm ε front with its dual slope |
+| E1 | Published vs M2 plan on `calm`, `jul_2025`, `mistral_2025_03`, each published plan re-checked at its published hours; the calm ε front with its dual slope; the calm gain against the assumed final arrival **[H]** |
 | E2 | PL ≤ OPT ≤ DAG bracketing over J tangents and Δ steps, `calm` and Mistral |
 | E3 | Mistral replay: H_max sweep, M3 storm recovery at H_max = 4.0 m **[H]**, route map |
 | E4 | EUA price 0–150 €/t with routes fixed, binding-row duals, phase-in 2024 vs 2026 |
 | E5 | KG context ablation: no port filter, uniform φ, no zones |
-| E6 | Fuel model ±20 % (k, SFOC, P_h) and n ∈ {2.4, 3.5}: M2 cost and the M3 option ranking (Kendall τ) |
+| E6 | Fuel model ±20 % (k, SFOC, P_h) and n ∈ {2.4, 3.5}: M2 cost and the M3 option ranking (Kendall τ); the M3 storm choice against the value of an hour ashore, 0 to 8000 €/h **[H]** |
 
 Measured on 2026-12-18 (commit 98c32d0): exit 0, 91 s wall for the whole batch, E6 the longest at 58.4 s. Headline results, all under the model's assumptions (fuel model calibrated without manufacturer data, replayed weather): M2 lowers the calm total cost by 0.92 %, below the 1–3.5 % the literature reports; the published plans stay within the limits at their published hours in all three scenarios (Hs up to 4.28 m on Mistral, against H_safe = 5 m **[H]**); the bracket PL ≤ OPT ≤ DAG holds on all 22 rows; at H_max = 4.0 m **[H]** M3 keeps the itinerary by shortening the Barcelona stay by 4 h; without the KG port filter M3 picks an incompatible substitute port for the Barcelona closure (1 of the 5 closures tried), and without the zones three legs cross a no-go zone; the storm ranking does not move under any E6 perturbation. Tables, hypotheses, legitimate conclusions and limits: `docs/experiments.md`.
 
@@ -245,4 +246,23 @@ make poster-pdf     # outputs/poster/poster.pdf, host Edge
 
 The poster is one French A0 portrait page (841 × 1189 mm), built by `python -m cruise.poster` (`src/cruise/poster/`) inside the dev container. It reads the experiment tables (`e<N>_<table>.csv`) and figures (`e<N>_<figure>.json`, Plotly JSON) of `outputs/experiments/` and the seed files, so every number printed on it comes from those files at build time. A missing input stops the build with one line naming the file (`make experiments` writes it) and exit code 1; a value missing from a table, such as a scenario that failed, prints « — ». The output is a single self-contained HTML file (plotly.js inlined once, no network request), so it opens offline.
 
+The layout is a dark-red frame with an illustration on top, cream cards on the left and the models and results on the right. Wording is in `text.py`, sizes and colours in `poster.css`, drawings (ship, ornament, icons, KG schema) in `art/*.svg`, and the figures' colours in `TRACE_STYLE` of `build.py`: the experiments' own files keep theirs.
+
 `make poster-pdf` prints it with `msedge.exe --headless=new --print-to-pdf`, using its own profile directory (`outputs/poster/.edge-profile`) so that an Edge window you already have open does not get in the way. It waits until the PDF is written and its size stops changing, then checks that the PDF has exactly one page (`/Count 1`, read with `grep`) and stops with exit code 1 and the message « le PDF n'a pas exactement une page » if not; on success it prints the size. The PDF has one A0 page. The recipe needs a POSIX shell (`test`, `sleep`, `wc`, `grep`): on Windows run it from Git Bash, not from `cmd.exe` or PowerShell. This replaces the PNG export through kaleido that "Experiments (P10)" above mentions: no download and no new dependency. `outputs/` is git-ignored.
+
+### Online dashboard
+
+The same dashboard runs on Streamlit Community Cloud with the graph in a Neo4j Aura Free database. `streamlit_app.py` is its entry point: it puts `src/` on the import path and runs `src/cruise/app/main.py`. The dependencies come from `uv.lock`.
+
+1. **Graph.** Create a free instance on https://console.neo4j.io and save the credentials file it offers as `aura.env` at the root of the repository (git-ignored). Then run `make seed-aura`: it loads `seed/`, then computes and saves the Pareto fronts with their M2 base plans that the dashboard reads.
+2. **Dashboard.** On https://share.streamlit.io choose "Create app", this repository, branch `main`, file `streamlit_app.py`. In "Advanced settings", choose Python 3.12 and paste the credentials as secrets, in TOML (with quotes). They become environment variables:
+
+   ```toml
+   NEO4J_URI = "neo4j+s://<id>.databases.neo4j.io"
+   NEO4J_USERNAME = "<user>"
+   NEO4J_PASSWORD = "<password>"
+   ```
+
+**Limits of the free plans.** The app sleeps after 12 hours without a visit: the page then shows a button that wakes it. Aura Free pauses the database after 72 hours without activity and deletes it after 30 days of pause; resume it from the Aura console, or create a new one with `make seed-aura`. While the database is paused, the pages show "Neo4j injoignable".
+
+**Checked locally (2026-12-26), not on the real services.** A clean copy of the files was run in a container limited to 2.7 GB and 2 CPUs, without `PYTHONPATH` and with the credentials only in `.streamlit/secrets.toml`: the six pages opened without error, M3 at H_max = 4.0 m on the Mistral replay gave the documented choice, and the memory peak was 853 MiB (the limit of Community Cloud is 2.7 GB).

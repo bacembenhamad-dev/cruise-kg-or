@@ -10,7 +10,7 @@ EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
 POSTER_URL = file:///$(subst $(SPACE),%20,$(POSTER_DIR))/poster.html
 
-.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare experiments poster poster-pdf shell
+.PHONY: build up down app lock lint format test test-int check-clean seed weather map route schedule pareto simplex dag recover compare experiments poster poster-pdf seed-aura shell
 
 build:      ## build the dev image
 	$(DC) build dev
@@ -96,6 +96,15 @@ poster-pdf:   ## print outputs/poster/poster.html to a one-page poster.pdf with 
 	counts=$$(grep -a -o -E "/Count [0-9]+" "$$pdf" | sort -u | tr '\n' ' '); \
 	[ "$$counts" = "/Count 1 " ] || { echo "le PDF n'a pas exactement une page ($$counts) : raccourcir l'affiche"; exit 1; }; \
 	echo "PDF : outputs/poster/poster.pdf ($$size octets, $$i s, 1 page)"
+
+# The credentials file Aura gives at creation, saved as aura.env (git-ignored).
+AURA_ENV ?= aura.env
+AURA = $(DC) run --rm --no-deps --env-from-file $(AURA_ENV) dev uv run python -m
+
+seed-aura:    ## load the graph and the saved runs of the online dashboard into Neo4j Aura (aura.env)
+	$(AURA) cruise.kg.seed
+	$(AURA) cruise.models.pareto calm --comfort --save
+	$(AURA) cruise.models.pareto mistral_2025_03 --comfort --save
 
 shell:      ## bash inside the dev container
 	$(RUN) dev bash
