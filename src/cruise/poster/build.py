@@ -1,12 +1,12 @@
-"""A0 poster as one offline HTML file: header band, three columns, experiment figures restyled.
+"""A0 poster as one offline HTML file: title and illustration, side cards, models, results.
 
 Numbers come from `poster_numbers` (experiment CSVs) and the seed loaders; wording from
-`text.py`; layout from `poster.css`. The figures are the experiments' Plotly JSON.
+`text.py`; layout from `poster.css`; drawings from `art/`. The figures are the experiments'
+Plotly JSON, recoloured for the poster.
 """
 
 import base64
 import re
-from collections.abc import Callable
 from html import escape
 from pathlib import Path
 from typing import NamedTuple
@@ -31,8 +31,13 @@ from cruise.poster.numbers import (
 
 HERE = Path(__file__).parent
 PX_PER_MM = 96 / 25.4
-FIG_FONT_PX = 26
-FIG_FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif'
+FIG_FONT_PX = 22
+FIG_FONT = 'Bahnschrift, "Segoe UI", "Helvetica Neue", Arial, sans-serif'
+
+# Poster palette (same values as poster.css)
+RED, BRICK, OCHRE = "#7a1713", "#a5261e", "#d9803a"
+INK, GREY, LAND, SEA, GRID = "#2a1714", "#8c7b70", "#e3d5c7", "#fbf8f5", "#e3d8cf"
+COST_SCALE = ["#fbeee4", "#efc9ae", "#d99470", "#b4533b", "#7a1713"]
 
 
 class FigureSlot(NamedTuple):
@@ -44,20 +49,49 @@ class FigureSlot(NamedTuple):
 
 
 FIGURES: dict[str, FigureSlot] = {
-    "e3_routes": FigureSlot(259, 170, geo=True),
-    "e1_pareto_calm": FigureSlot(246, 156),
-    "e2_bracket_calm": FigureSlot(259, 104),
-    "e5_routes_zones": FigureSlot(259, 150, geo=True),
-    "e2_lp2d": FigureSlot(246, 156),
+    "e3_routes": FigureSlot(182, 112, geo=True),
+    "e1_pareto_calm": FigureSlot(200, 92),
+    "e2_bracket_calm": FigureSlot(182, 112),
+    "e5_routes_zones": FigureSlot(182, 112, geo=True),
+    "e2_lp2d": FigureSlot(200, 90),
 }
 
-# Blocks per column, in reading order; the six headings keep the order of `text.HEADINGS`.
+# Model boxes per column, in reading order.
 # "<box>:fig" prints that model box's figure in its own continuation box.
-LAYOUT: tuple[tuple[str, ...], ...] = (
-    ("question", "data", "models", "m1", "m2"),
-    ("m2:fig", "dag", "m3", "eps", "results", "e3_routes"),
-    ("e2_bracket_calm", "e5_routes_zones", "table", "limits", "references"),
-)
+MODEL_COLUMNS: tuple[tuple[str, ...], ...] = (("m1", "m2"), ("m2:fig", "eps"), ("dag", "m3"))
+RESULT_FIGURES = ("e2_bracket_calm", "e3_routes", "e5_routes_zones")
+
+# Restyling by trace name. The base route is wide and the compared one narrow on top of it, so
+# both show where they coincide.
+_BASE_ROUTE = {"line": {"color": INK, "width": 9}}
+_OTHER_ROUTE = {"line": {"color": OCHRE, "width": 4}}
+TRACE_STYLE: dict[str, dict] = {
+    "Terre": {"fillcolor": LAND, "line": {"color": GREY, "width": 1}},
+    "Publié": _BASE_ROUTE,
+    "Contexte complet": _BASE_ROUTE,
+    "Option choisie": _OTHER_ROUTE,
+    "Sans zones": _OTHER_ROUTE,
+    "Zone interdite : IT_MPA": {
+        "fillcolor": "rgba(165,38,30,0.35)",
+        "line": {"color": BRICK, "width": 2},
+    },
+    "Ports": {"marker": {"color": RED, "size": 15, "line": {"color": "#fff", "width": 2}}},
+    "Front de Pareto": {"line": {"color": RED, "width": 5}, "marker": {"size": 12}},
+    "PL tangentes": {"line": {"color": RED, "width": 5}, "marker": {"size": 13}},
+    "DAG": {"line": {"color": OCHRE, "width": 5}, "marker": {"size": 13, "symbol": "square"}},
+    "Région admissible": {"line": {"color": RED, "width": 4}, "fillcolor": "rgba(122,23,19,0.08)"},
+    "Sommets": {"marker": {"color": RED, "size": 15}},
+    "Optimum M2": {"marker": {"color": "#fff", "size": 34, "line": {"color": INK, "width": 3}}},
+}
+# Port labels on the free side of the routes.
+PORT_LABEL_SIDE = {
+    "MRS": "top center",
+    "BCN": "middle left",
+    "LGO": "bottom center",
+    "PMO": "bottom center",
+    "NAP": "middle right",
+    "LIV": "top right",
+}
 
 
 def _px(mm: float) -> int:
@@ -99,13 +133,40 @@ def _spread_labels(fig: go.Figure) -> None:
         if tr.type != "scatter" or "text" not in (tr.mode or "") or tr.text is None:
             continue
         labels = [str(t) for t in tr.text]
-        tr.text = [_fr_label(t) for t in labels]
+        tr.text = [_fr_label(t).removesuffix(" €/h") for t in labels]  # unit in the caption
         tr.textposition = ["bottom right" if i % 2 == 0 else "top left" for i in range(len(labels))]
         x, y = _array(tr.x), _array(tr.y)
         if x.size > 1 and y.size == x.size:
             dx, dy = np.ptp(x) or 1.0, np.ptp(y) or 1.0
             fig.update_xaxes(range=[x.min() - 0.25 * dx, x.max() + 0.3 * dx])
             fig.update_yaxes(range=[y.min() - 0.12 * dy, y.max() + 0.06 * dy])
+
+
+def _label_gaps(fig: go.Figure) -> None:
+    """Print each value of the E2 bracket: the DAG gaps are too small to read on the axis."""
+    for name, side in (("PL tangentes", "bottom right"), ("DAG", "top center")):
+        for tr in fig.select_traces({"name": name}):
+            y = _array(tr.y)
+            tr.text = [f"{'+' if v > 0 else ''}{fr_num(v, 0 if abs(v) >= 1 else 1)}" for v in y]
+            tr.update(mode="lines+markers+text", textposition=side, cliponaxis=False)
+            if y.size and y.min() < 0:
+                fig.update_yaxes(range=[1.16 * y.min(), -0.1 * y.min()])
+
+
+def _recolour(fig: go.Figure) -> None:
+    """Apply the poster palette to the known traces and the axes; other traces are unchanged."""
+    for tr in fig.data:
+        tr.update(TRACE_STYLE.get(tr.name or "", {}))
+        if tr.type == "contour":
+            tr.update(colorscale=COST_SCALE, opacity=1, line={"color": "#fff", "width": 1.5})
+        if tr.type == "scattergeo" and tr.name == "Ports" and tr.text is not None:
+            tr.textposition = [PORT_LABEL_SIDE.get(t, "top center") for t in tr.text]
+            tr.textfont = {"color": INK, "size": FIG_FONT_PX + 2}
+    axis = {"gridcolor": GRID, "linecolor": GREY, "zerolinecolor": GREY}
+    fig.update_xaxes(**axis)
+    fig.update_yaxes(**axis)
+    fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(font_color=INK)
 
 
 def _fr_categories(fig: go.Figure) -> None:
@@ -141,7 +202,9 @@ def figure_div(exp_dir: Path, key: str) -> str:
         title={"text": ""},  # the poster prints the caption above the figure
         separators=", ",
     )
+    _recolour(fig)
     if slot.geo:
+        fig.update_geos(bgcolor=SEA)
         fig.update_traces(showlegend=False, selector={"name": "Terre"})
         fig.update_layout(
             margin={"l": 0, "r": 0, "t": 0, "b": 0},
@@ -165,6 +228,7 @@ def figure_div(exp_dir: Path, key: str) -> str:
         fig.update_traces(contours_showlabels=False, selector={"type": "contour"})
         _fr_categories(fig)
         _spread_labels(fig)
+        _label_gaps(fig)
     return fig.to_html(
         full_html=False,
         include_plotlyjs=False,
@@ -183,7 +247,7 @@ def _values(nums: dict[str, str]) -> dict[str, str]:
     """Poster numbers as HTML spans, plus the derived strings the templates use."""
     vals = {k: f'<span class="n">{escape(v)}</span>' for k, v in nums.items()}
     vals["e3_measure"] = f"«\u00a0{escape(nums['e3_measure'])}\u00a0»"
-    for key, unit in (("e3_hs_max", "m"), ("e3_delay_max", "h")):
+    for key, unit in (("e3_hs_max", "m"), ("e3_delay_max", "h"), ("e3_exposure", "h")):
         v = nums[key]
         vals[f"{key}_u"] = f'<span class="n">{escape(v if v == DASH else f"{v} {unit}")}</span>'
     v, net = (_count(nums[k]) for k in ("e5_violations", "e5_net_alerts"))
@@ -192,6 +256,15 @@ def _values(nums: dict[str, str]) -> dict[str, str]:
     else:
         zones = text.E5_ZONES_SAME if v == net else text.E5_ZONES_MORE
     vals["e5_zones"] = zones.format(v=vals["e5_violations"], net=vals["e5_net_alerts"])
+    vals["e3_exposure_rank"] = text.E3_MOST_EXPOSED if nums["e3_most_exposed"] == "oui" else ""
+    still = escape(nums["e4_half_legs_still"])
+    vals["e4_blocked"] = text.E4_BLOCKED.format(legs=still) if still else ""
+    shore = text.E6_SHORE_SAME if nums["e6_w_change"] == DASH else text.E6_SHORE_CHANGE
+    vals["e6_shore"] = shore.format(
+        w_same=vals["e6_w_same"],
+        w_change=vals["e6_w_change"],
+        measure=f"«\u00a0{escape(nums['e6_w_measure'])}\u00a0»",
+    )
     vals["eua_low"] = fr_num(EUA_LOW, 0)
     vals["eua_high"] = fr_num(EUA_HIGH, 0)
     n_vertices = nums["e2_lp2d_vertices"]
@@ -210,12 +283,18 @@ def _param(params: dict[str, Param], name: str, label: str, sep: str) -> str:
     unit = text.UNITS.get(p.unit, p.unit)
     value = _short(p.value) + (f" {unit}" if unit else "")
     tag = text.STATUS_TAGS.get(p.status, "")
-    return f'{label}{sep}<span class="n">{value}</span> <span class="tag">{tag}</span>'
+    span = f'<span class="tag {tag.strip("[]")}">{tag}</span>'
+    return f'{label}{sep}<span class="n">{value}</span> {span}'
 
 
 def _figure(exp_dir: Path, key: str, vals: dict[str, str]) -> str:
     caption = text.CAPTIONS[key].format_map(vals)
     return f"<figure><figcaption>{caption}</figcaption>{figure_div(exp_dir, key)}</figure>"
+
+
+def _art(name: str) -> str:
+    """Inline SVG drawing of the poster."""
+    return (HERE / "art" / f"{name}.svg").read_text(encoding="utf-8")
 
 
 def _header(cfg: dict) -> str:
@@ -225,23 +304,47 @@ def _header(cfg: dict) -> str:
     if cfg.get("supervisor"):
         byline += " · " + escape(text.SUPERVISOR.format(supervisor=cfg["supervisor"]))
     return (
-        '<header class="band">'
+        '<header class="title">'
         f"<h1>{escape(cfg['title'])}</h1>"
         f'<p class="subtitle">{escape(cfg["subtitle"])}</p>'
         f'<p class="byline">{byline}</p>'
+        f"<h2>{text.HEADINGS['question']}</h2>"
+        f'<p class="question">{text.QUESTION}</p>'
         "</header>"
+        f'<div class="hero">{_art("hero")}<p>{text.HERO_CREDIT}</p></div>'
+        f'<div class="ornament">{_art("ornament")}</div>'
     )
 
 
-def _question() -> str:
+def _decisions() -> str:
+    rows = "".join(
+        f"<li>{_art(f'icon_{icon}')}<div><b>{title}</b>{wording}</div></li>"
+        for icon, title, wording in text.DECISIONS
+    )
     return (
-        f"<section><h2>{text.HEADINGS['question']}</h2>"
-        f'<p class="question">« {text.QUESTION} »</p>'
-        f"<p>{text.DECISIONS}</p></section>"
+        f'<section class="card"><h3>{text.DECISIONS_TITLE}</h3>'
+        f'<ul class="icons">{rows}</ul></section>'
     )
 
 
-def _data(seed_dir: Path, params: dict[str, Param], scenarios: dict) -> str:
+def _nbsp(s: str) -> str:
+    """No-break spaces around French punctuation, so that no line starts with « ; » or « » »."""
+    return re.sub(r" (?=[;:»])|(?<=«) ", "\u00a0", s)
+
+
+def _legend() -> str:
+    items = "".join(f'<li><i class="{tag}">{tag}</i>{label}</li>' for tag, label in text.LEGEND)
+    return (
+        f'<section class="card"><h3>{text.LEGEND_TITLE}</h3>'
+        f'<ul class="swatches">{items}</ul></section>'
+    )
+
+
+def _footer() -> str:
+    return f"<footer><p>{text.MOTTO}</p><b>{text.FOOTER_TAG}</b>{_art('compass')}</footer>"
+
+
+def _data(seed_dir: Path, params: dict[str, Param], scenarios: dict, t_end: str) -> str:
     """Data section; `scenarios` is `weather.scenarios` of the config (kind: synthetic/replay)."""
     ship = load_ship(seed_dir)
     ship_line = text.SHIP.format(
@@ -271,13 +374,12 @@ def _data(seed_dir: Path, params: dict[str, Param], scenarios: dict) -> str:
     energy = text.ENERGY.format(
         params=" · ".join(_param(params, name, label, " = ") for name, label in text.ENERGY_PARAMS)
     )
-    svg = (HERE / "kg_schema.svg").read_text(encoding="utf-8")
     return (
-        f"<section><h2>{text.HEADINGS['data']}</h2>"
-        f"<p>{ship_line}</p><p>{text.ITINERARY.format(ports=ports)}</p>"
-        f'<p class="small">{sources}</p><p class="small">{energy}</p>'
-        f'<figure class="kg"><figcaption>{text.KG_CAPTION}</figcaption>{svg}</figure>'
-        f"<p>{text.KG_FEEDS}</p></section>"
+        f'<section class="card"><h2>{text.HEADINGS["data"]}</h2>'
+        f"<p>{ship_line}</p><p>{text.ITINERARY.format(ports=ports, t_end=t_end)}</p>"
+        f'<figure class="kg"><figcaption>{text.KG_CAPTION}</figcaption>{_art("kg_schema")}</figure>'
+        f"<p>{_nbsp(text.KG_FEEDS)}</p><p>{_nbsp(energy)}</p>"
+        f'<p class="small">{_nbsp(sources)}</p></section>'
     )
 
 
@@ -321,13 +423,25 @@ def _table(vals: dict[str, str]) -> str:
     )
 
 
+def _answer(vals: dict[str, str]) -> str:
+    """The answer to the research question, one column per comparison."""
+    cols = "".join(
+        f'<div class="col"><h3>{title}</h3><p>{wording.format_map(vals)}</p></div>'
+        for title, wording in text.ANSWER
+    )
+    return (
+        f'<section class="answer"><h2>{text.HEADINGS["answer"]}</h2>'
+        f'<div class="cols">{cols}</div></section>'
+    )
+
+
 def _limits() -> str:
     limits = "".join(f"<li>{escape(x)}</li>" for x in LIMITS)
     leads = "".join(f"<li>{escape(x)}</li>" for x in LEADS)
     return (
-        f"<section><h2>{text.HEADINGS['limits']}</h2>"
-        f"<h3>{text.LIMITS_TITLE}</h3><ul>{limits}</ul>"
-        f"<h3>{text.LEADS_TITLE}</h3><ul>{leads}</ul></section>"
+        f'<section class="limits"><h2>{text.HEADINGS["limits"]}</h2><div class="cols">'
+        f'<div class="col"><h3>{text.LIMITS_TITLE}</h3><ul>{limits}</ul></div>'
+        f'<div class="col"><h3>{text.LEADS_TITLE}</h3><ul>{leads}</ul></div></div></section>'
     )
 
 
@@ -338,10 +452,9 @@ def _references() -> str:
         for r in text.REFERENCES
     )
     return (
-        f"<section><h2>{text.HEADINGS['references']}</h2>"
+        f'<section class="card"><h2>{text.HEADINGS["references"]}</h2>'
         f'<ol class="refs">{refs}</ol>'
-        f'<p class="small">{text.ATTRIBUTIONS}</p>'
-        f'<p class="legend">{escape(text.LEGEND)}</p></section>'
+        f'<p class="small">{text.ATTRIBUTIONS}</p></section>'
     )
 
 
@@ -373,33 +486,37 @@ def build_poster(exp_dir: Path, out_dir: Path, cfg: dict, seed_dir: Path = SEED_
     vals["e3_safe_status"] = text.SAFE_STATUS.get(nums["e3_published_at_h_safe"], DASH)
     scenarios = full.get("weather", {}).get("scenarios", {})
     boxes = {m.key: m for m in text.MODELS}
+    placed = {b for col in MODEL_COLUMNS for b in col}
 
-    blocks: dict[str, Callable[[], str]] = {
-        "question": _question,
-        "data": lambda: _data(seed_dir, params, scenarios),
-        "models": lambda: f"<h2>{text.HEADINGS['models']}</h2>",
-        "results": lambda: f"<h2>{text.HEADINGS['results']}</h2>",
-        "table": lambda: _table(vals),
-        "limits": _limits,
-        "references": _references,
-    }
-    placed = {b for col in LAYOUT for b in col}
-    for key, m in boxes.items():
-        apart = f"{key}:fig" in placed
-        blocks[key] = lambda m=m, apart=apart: _box(m, exp_dir, vals, params, not apart)
-        blocks[f"{key}:fig"] = lambda m=m: _figure_box(m, exp_dir, vals)
-    for key in ("e3_routes", "e2_bracket_calm", "e5_routes_zones"):
-        blocks[key] = lambda key=key: _figure(exp_dir, key, vals)
+    def model(block: str) -> str:
+        key, _, part = block.partition(":")
+        if part:
+            return _figure_box(boxes[key], exp_dir, vals)
+        return _box(boxes[key], exp_dir, vals, params, f"{key}:fig" not in placed)
 
-    cols = "".join(
-        '<div class="col">' + "".join(blocks[b]() for b in col) + "</div>" for col in LAYOUT
+    def columns(cols: list[str]) -> str:
+        inner = "".join(f'<div class="col">{c}</div>' for c in cols)
+        return f'<div class="cols">{inner}</div>'
+
+    models = columns(["".join(model(b) for b in col) for col in MODEL_COLUMNS])
+    figures = columns([_figure(exp_dir, key, vals) for key in RESULT_FIGURES])
+    data = _data(seed_dir, params, scenarios, vals["e1_t_end"])
+    body = (
+        f"{_header(cfg)}"
+        f'<div class="side">{_decisions()}{data}</div>'
+        f'<main><section class="models"><h2>{text.HEADINGS["models"]}</h2>{models}</section>'
+        f'<section class="results"><h2>{text.HEADINGS["results"]}</h2>'
+        f"{figures}{_table(vals)}</section>"
+        f"{_answer(vals)}{_limits()}</main>"
+        f'<div class="side end">{_legend()}{_references()}</div>'
+        f"{_footer()}"
     )
     css = (HERE / "poster.css").read_text(encoding="utf-8")
     page = (
         '<!DOCTYPE html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n'
         f"<title>{escape(cfg['title'])}</title>\n<style>\n{css}</style>\n"
         f'<script type="text/javascript">{get_plotlyjs()}</script>\n</head>\n<body>\n'
-        f'<div class="poster">{_header(cfg)}<main class="cols">{cols}</main></div>\n'
+        f'<div class="poster">{body}</div>\n'
         "</body>\n</html>\n"
     )
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -1,27 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 660" width="100%" class="kg-schema" role="img" aria-label="Schéma du graphe de connaissances Neo4j">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 96 1000 564" width="100%" class="kg-schema" role="img" aria-label="Schéma du graphe de connaissances Neo4j">
   <defs>
     <marker id="kg-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+      <path d="M0,0 L10,5 L0,10 z" fill="#2a1714"/>
     </marker>
     <style>
-      .kg-schema .course rect { fill: #dce8f5; stroke: #1d4e89; stroke-width: 3; }
-      .kg-schema .added rect { fill: #fdf0dc; stroke: #b86e00; stroke-width: 3; }
-      .kg-schema .node text { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 28px; font-weight: 600; fill: #1a1a1a; text-anchor: middle; dominant-baseline: central; }
-      .kg-schema line { stroke: #333; stroke-width: 3; marker-end: url(#kg-arrow); }
+      .kg-schema .course rect { fill: #f3ddd3; stroke: #7a1713; stroke-width: 3; }
+      .kg-schema .added rect { fill: #fff; stroke: #8c7b70; stroke-width: 3; }
+      .kg-schema .node text { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 28px; font-weight: 600; fill: #2a1714; text-anchor: middle; dominant-baseline: central; }
+      .kg-schema line { stroke: #2a1714; stroke-width: 3; marker-end: url(#kg-arrow); }
       .kg-schema line.source { stroke-dasharray: 10 7; }
-      .kg-schema .rel { font-family: Consolas, "Courier New", monospace; font-size: 24px; fill: #1d4e89; }
-      .kg-schema .note { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 22px; font-style: italic; fill: #333; }
-      .kg-schema .key { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 24px; fill: #1a1a1a; }
+      .kg-schema .rel { font-family: Consolas, "Courier New", monospace; font-size: 24px; fill: #7a1713; }
+      .kg-schema .note { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 22px; font-style: italic; fill: #2a1714; }
+      .kg-schema .key { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 24px; fill: #2a1714; }
     </style>
   </defs>
 
   <!-- relations of spec §5.1 -->
-  <line x1="430" y1="70" x2="635" y2="70"/>
-  <text class="rel" x="532" y="56" text-anchor="middle">RECOMMENDS</text>
-  <line x1="350" y1="98" x2="465" y2="202"/>
-  <text class="rel" x="395" y="162" text-anchor="end">GROUNDED_IN</text>
-  <line x1="700" y1="98" x2="540" y2="202"/>
-  <text class="rel" x="625" y="162">GROUNDED_IN</text>
+  <line x1="430" y1="140" x2="635" y2="140"/>
+  <text class="rel" x="532" y="126" text-anchor="middle">RECOMMENDS</text>
   <line x1="210" y1="230" x2="410" y2="230"/>
   <text class="rel" x="310" y="216" text-anchor="middle">SUBJECT_TO</text>
   <line x1="590" y1="230" x2="735" y2="230"/>
@@ -42,11 +38,11 @@
   <text class="rel" x="402" y="494" text-anchor="end">HAS_CONSTRAINT</text>
   <line class="source" x1="440" y1="390" x2="225" y2="390"/>
   <text class="rel" x="332" y="376" text-anchor="middle">SOURCED_FROM</text>
-  <text class="note" x="332" y="444" text-anchor="middle">(depuis tous les nœuds)</text>
+  <text class="note" x="332" y="444" text-anchor="middle">(depuis les données)</text>
 
   <!-- labels: course (professor's names) and added (*) -->
-  <g class="node added"><rect x="230" y="42" width="200" height="56" rx="10"/><text x="330" y="70">Situation*</text></g>
-  <g class="node added"><rect x="635" y="42" width="170" height="56" rx="10"/><text x="720" y="70">Measure*</text></g>
+  <g class="node added"><rect x="230" y="112" width="200" height="56" rx="10"/><text x="330" y="140">Situation*</text></g>
+  <g class="node added"><rect x="635" y="112" width="170" height="56" rx="10"/><text x="720" y="140">Measure*</text></g>
   <g class="node course"><rect x="90" y="202" width="120" height="56" rx="10"/><text x="150" y="230">Ship</text></g>
   <g class="node course"><rect x="410" y="202" width="180" height="56" rx="10"/><text x="500" y="230">Regulation</text></g>
   <g class="node added"><rect x="735" y="202" width="250" height="56" rx="10"/><text x="860" y="230">RegulatoryZone*</text></g>

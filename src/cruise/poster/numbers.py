@@ -139,6 +139,37 @@ def _half_legs_faster(speeds: pd.DataFrame) -> str:
     return f"{faster} / {len(legs)}"
 
 
+def _half_legs_still(speeds: pd.DataFrame) -> str:
+    """Legs with φ = 0.5 whose speed is the same at EUA_LOW and EUA_HIGH, or "" when none."""
+    cols = ["EUA (€/t)", "Leg", "φ ETS", "Vitesse (kn)"]
+    if any(c not in speeds.columns for c in cols):
+        return ""
+    half = speeds[(pd.to_numeric(speeds[cols[2]], errors="coerce") - HALF_PHI).abs() < 1e-9]
+    still = [
+        str(leg)
+        for leg, g in half.groupby("Leg", sort=False)
+        if g[cols[3]].max() - g[cols[3]].min() <= FASTER_TOL_KN
+    ]
+    return ", ".join(still)
+
+
+def _shore_change(shore: pd.DataFrame) -> tuple[str, str, str]:
+    """E6 shore values (€/h): the last with the first row's M3 choice, the first with another
+    choice and that choice; « — » for the last two when the choice never changes."""
+    w, choice = "Valeur d'une heure à terre (€/h)", "Option choisie (M3)"
+    if w not in shore.columns or choice not in shore.columns:
+        return DASH, DASH, DASH
+    df = shore.dropna(subset=[choice]).sort_values(w)
+    if df.empty:
+        return DASH, DASH, DASH
+    changed = df[df[choice] != df[choice].iloc[0]]
+    if changed.empty:
+        return _num(_float(df[w].iloc[-1]), 0, "€"), DASH, DASH
+    first = changed.iloc[0]
+    same = df[df[w] < first[w]]
+    return _num(_float(same[w].iloc[-1]), 0, "€"), _num(_float(first[w]), 0, "€"), first[choice]
+
+
 def _lp2d(df: pd.DataFrame) -> tuple[str, str]:
     """Vertex count of the Ch2 slice and whether the M2 optimum is one of the vertices."""
     cols = ["Point", "t entrant (h)", "t sortant (h)"]
@@ -172,16 +203,19 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
         for stem in (
             "e0_legs",
             "e1_totals",
+            "e1_arrival_calm",
             "e1_published_safety",
             "e2_bracket",
             "e2_lp2d",
             "e3_choice",
+            "e3_options",
             "e3_h_max_sweep",
             "e4_totals_calm",
             "e4_speeds_calm",
             "e5_summary",
             "e5_ports",
             "e6_sensitivity",
+            "e6_shore_value",
         )
     }
     n: dict[str, str] = {"e0_legs_ok": _ratio(t["e0_legs"], "Dans ±8 %")}
@@ -194,6 +228,16 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
             & _row(totals, "Statut", "ok")
         )
         n[key] = _num(_cell(totals, "Écart total (%)", mask), 2, "%")
+
+    calm = _row(totals, "Scénario", "calm")
+    fuel_pub, fuel_m2 = (
+        _cell(totals, "Carburant (t)", calm & _row(totals, "Plan", p)) for p in ("Publié", "M2")
+    )
+    n["e1_fuel_calm"] = _num(100.0 * (fuel_m2 - fuel_pub) / fuel_pub, 2, "%")
+    arrival = t["e1_arrival_calm"]
+    n["e1_t_end"] = _num(_cell(arrival, "Arrivée finale (h)"), 1, "h")
+    for key, how in (("e1_arrival_small", "max"), ("e1_arrival_large", "min")):
+        n[key] = _num(_extreme(arrival, "Écart total (%)", how), 2, "%")
 
     safety = t["e1_published_safety"]
     n["e1_pub_hs_max"] = _num(_extreme(safety, "Hs max (m)", "max"), 2, "m")
@@ -212,6 +256,10 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
     n["e3_measure"] = _text(choice, "Mesure choisie")
     n["e3_hs_max"] = _num(_cell(choice, "Hs max (m)"), 2)
     n["e3_delay_max"] = _num(_cell(choice, "Retard max (h)"), 2)
+    exposure = _cell(choice, "Exposition (h)")
+    n["e3_exposure"] = _num(exposure, 1)
+    most = _extreme(t["e3_options"], "Exposition (h)", "max")
+    n["e3_most_exposed"] = "oui" if exposure >= most - 1e-6 else "non"
     n["e3_published_at_h_safe"] = _status_at(t["e3_h_max_sweep"], h_safe_m)
 
     eua = t["e4_totals_calm"]
@@ -221,6 +269,8 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
     for key, price in (("e4_total_eua_0", EUA_LOW), ("e4_total_eua_150", EUA_HIGH)):
         n[key] = _num(_cell(eua, "Coût total (€)", (prices - price).abs() < 1e-9), 0, "€")
     n["e4_half_legs_faster"] = _half_legs_faster(t["e4_speeds_calm"])
+
+    n["e4_half_legs_still"] = _half_legs_still(t["e4_speeds_calm"])
 
     summary = t["e5_summary"]
     zones = _row(summary, "Ablation", "Zones")
@@ -233,5 +283,6 @@ def poster_numbers(exp_dir: Path, h_safe_m: float | None = None) -> dict[str, st
 
     sens = t["e6_sensitivity"]
     n["e6_tau_min"] = _num(_extreme(sens, "τ de Kendall", "min"), 2)
+    n["e6_w_same"], n["e6_w_change"], n["e6_w_measure"] = _shore_change(t["e6_shore_value"])
     n["e6_rows"] = str(len(sens)) if not sens.empty else DASH
     return n

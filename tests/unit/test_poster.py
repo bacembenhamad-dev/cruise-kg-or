@@ -8,7 +8,7 @@ from plotly.offline import get_plotlyjs
 from cruise.data.seed_files import SEED_DIR, load_parameters
 from cruise.poster import PosterInputError, build_poster, fr_num, poster_numbers
 from cruise.poster.__main__ import main
-from cruise.poster.build import FIGURES, figure_div
+from cruise.poster.build import FIGURES, TRACE_STYLE, figure_div
 
 pytestmark = pytest.mark.unit
 
@@ -25,6 +25,7 @@ HEADINGS = [
     "Données et graphe de connaissances",
     "Modèles",
     "Résultats",
+    "Réponse à la question",
     "Limites et pistes",
     "Références et sources",
 ]
@@ -51,6 +52,7 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
         {
             "Scénario": ["calm", "calm", "jul_2025", "mistral_2025_03", "mistral_2025_03"],
             "Plan": ["Publié", "M2", "M2", "Publié", "M2"],
+            "Carburant (t)": [200.0, 195.0, 190.0, 210.0, 205.0],
             "Écart total (%)": [NAN, -1.2345, -0.5, NAN, -0.25],
             "Statut": ["ok", "ok", "ok", "ok", "ok"],
         }
@@ -62,6 +64,9 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
             {"Paire": ["A → B", "B → C", "C → A"], "Dans ±8 %": [1, 1, 0]}
         ).astype({"Dans ±8 %": bool}),
         "e1_totals": totals,
+        "e1_arrival_calm": pd.DataFrame(
+            {"Arrivée finale (h)": [99.96, 90.0, 95.0], "Écart total (%)": [-1.2345, -2.5, -0.75]}
+        ),
         "e1_published_safety": pd.DataFrame(
             {
                 "Scénario": ["calm", "calm"],
@@ -81,7 +86,15 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
             }
         ),
         "e3_choice": pd.DataFrame(
-            {"Mesure choisie": ["Sauter X"], "Hs max (m)": [2.5], "Retard max (h)": [1.75]}
+            {
+                "Mesure choisie": ["Sauter X"],
+                "Hs max (m)": [2.5],
+                "Exposition (h)": [7.26],
+                "Retard max (h)": [1.75],
+            }
+        ),
+        "e3_options": pd.DataFrame(
+            {"Option": ["Conserver", "Sauter X"], "Exposition (h)": [NAN, 7.26]}
         ),
         "e4_totals_calm": pd.DataFrame(
             {"EUA (€/t)": [0.0, 75.0, 150.0], "Coût total (€)": [1000.4, 1500.0, 123456.7]}
@@ -116,6 +129,12 @@ def _tables(drop_mistral: bool = False) -> dict[str, pd.DataFrame]:
         "e6_sensitivity": pd.DataFrame(
             {"Perturbation": ["a", "b", "c"], "τ de Kendall": [1.0, 0.8571, 0.9]}
         ),
+        "e6_shore_value": pd.DataFrame(
+            {
+                "Valeur d'une heure à terre (€/h)": [0.0, 1000.0, 2000.0, 3000.0],
+                "Option choisie (M3)": ["Sauter X", "Sauter X", "Retarder Y", "Retarder Z"],
+            }
+        ),
     }
 
 
@@ -144,6 +163,12 @@ def test_poster_numbers_from_csv(tmp_path):
     assert n["e1_gain_calm"] == "\u22121,23 %"
     assert n["e1_gain_jul_2025"] == "\u22120,50 %"
     assert n["e1_gain_mistral_2025_03"] == "\u22120,25 %"
+    assert n["e1_fuel_calm"] == "\u22122,50 %" and n["e1_t_end"] == "100,0 h"
+    assert (n["e1_arrival_small"], n["e1_arrival_large"]) == ("\u22120,75 %", "\u22122,50 %")
+    assert (n["e3_exposure"], n["e3_most_exposed"]) == ("7,3", "oui")
+    assert n["e4_half_legs_still"] == "C → D"
+    assert (n["e6_w_same"], n["e6_w_change"]) == ("1\u202f000 €", "2\u202f000 €")
+    assert n["e6_w_measure"] == "Retarder Y"
     assert n["e1_pub_hs_max"] == "3,46 m" and n["e1_pub_in_limits"] == "1 / 2"
     assert n["e2_bracket_ok"] == "vérifié" and n["e2_rows"] == "3"
     assert (n["e3_measure"], n["e3_hs_max"], n["e3_delay_max"]) == ("Sauter X", "2,50", "1,75")
@@ -293,6 +318,21 @@ def _caption(html: str, prefix: str) -> str:
     return html[start : html.index("</figcaption>", start)]
 
 
+def test_figure_div_poster_style_by_trace_name(tmp_path):
+    """Known traces take the poster colours; the E2 gaps are printed next to their points."""
+    fig = go.Figure(
+        [
+            go.Scatter(x=["J = 3", "J = 5"], y=[-1234.4, -20.6], name="PL tangentes"),
+            go.Scatter(x=["Δ = 60 min", "Δ = 7.5 min"], y=[30.2, 0.143], name="DAG"),
+        ]
+    )
+    fig.write_json(tmp_path / "e2_bracket_calm.json")
+    html = figure_div(tmp_path, "e2_bracket_calm")
+    for label in ("\\u22121\\u202f234", "\\u221221", "+30", "+0,1"):
+        assert f'"{label}"' in html
+    assert TRACE_STYLE["DAG"]["line"]["color"] in html
+
+
 @pytest.mark.parametrize(
     ("h_max", "shown", "absent"), [(3.7, "3,7 m", "4,0 m"), (4.0, "4,0 m", "3,7 m")]
 )
@@ -300,7 +340,7 @@ def test_build_poster_storm_threshold_from_config(tmp_path, h_max, shown, absent
     exp = _write_inputs(tmp_path / "exp")
     html = build_poster(exp, tmp_path / "out", _full_cfg(h_max)).read_text(encoding="utf-8")
     threshold = (
-        f'H<sub>max</sub>\u00a0=\u00a0<span class="n">{shown}</span> <span class="tag">[H]</span>'
+        f'H<sub>max</sub>\u00a0=\u00a0<span class="n">{shown}</span> <span class="tag H">[H]</span>'
     )
     for part in (_row_html(html, "E3"), _caption(html, "Carte — E3"), _row_html(html, "E6")):
         assert threshold in part and absent not in part
@@ -341,7 +381,8 @@ def test_build_poster_prints_comfort_weight_from_seed(tmp_path):
     lam = load_parameters(SEED_DIR)["lambda_comf_eur_per_h"]
     tag = {"verified": "[F]", "calculated": "[C]", "assumed": "[H]"}[lam.status]
     shown = f"{fr_num(lam.value, 0)} €/h"
-    assert f'λ<sub>C</sub> = <span class="n">{shown}</span> <span class="tag">{tag}</span>' in html
+    span = f'<span class="tag {tag.strip("[]")}">{tag}</span>'
+    assert f'λ<sub>C</sub> = <span class="n">{shown}</span> {span}' in html
 
 
 def test_poster_numbers_half_legs_dash_without_speeds(tmp_path):
@@ -386,11 +427,55 @@ def test_build_poster_e4_and_e6_qualifiers(tmp_path):
     assert "paliers lexicographiques" in _row_html(html, "E6")
 
 
+def test_build_poster_shore_value_without_a_change(tmp_path):
+    exp = _write_inputs(tmp_path / "exp")
+    pd.DataFrame(
+        {"Valeur d'une heure à terre (€/h)": [0.0, 500.0], "Option choisie (M3)": ["A", "A"]}
+    ).to_csv(exp / "e6_shore_value.csv", index=False)
+    html = build_poster(exp, tmp_path / "out", CFG).read_text(encoding="utf-8")
+    e6 = _row_html(html, "E6")
+    assert 'ne change pas jusqu\'à <span class="n">500 €</span>' in e6 and "M3 choisit" not in e6
+
+
+def test_build_poster_least_exposed_measure_has_no_rank(tmp_path):
+    exp = _write_inputs(tmp_path / "exp")
+    pd.DataFrame({"Exposition (h)": [7.26, 9.0]}).to_csv(exp / "e3_options.csv", index=False)
+    html = build_poster(exp, tmp_path / "out", CFG).read_text(encoding="utf-8")
+    assert "la plus exposée" not in _row_html(html, "E3")
+
+
+def test_build_poster_answers_the_question(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    start = html.index('<section class="answer">')
+    answer = html[start : html.index("</section>", start)]
+    for part in ("\u22121,23 %", "\u22122,50 %", "2 / 4", "12,50 €", "conformité"):
+        assert part in answer
+
+
+def test_build_poster_models_follow_the_chain_of_ideas(tmp_path):
+    """The ε-constraint is built on M2, and M3 uses the DAG: each comes after what it needs."""
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    titles = ("M1 — ", "M2 — Horaires", "M2 — Lecture", "Multi-objectif", "M2-DAG — ", "M3 — ")
+    positions = [html.index(f"<h3><span>{t}") for t in titles]
+    assert positions == sorted(positions)
+
+
+def test_kg_schema_draws_no_relation_the_graph_lacks(tmp_path):
+    html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
+        encoding="utf-8"
+    )
+    assert "GROUNDED_IN" not in html and "RECOMMENDS" in html
+
+
 def test_build_poster_dag_box_matches_the_code(tmp_path):
     html = build_poster(_write_inputs(tmp_path / "exp"), tmp_path / "out", CFG).read_text(
         encoding="utf-8"
     )
-    start = html.index("M2-DAG")
+    start = html.index("<h3><span>M2-DAG")
     box = html[start : html.index('<div class="box">', start)]
     assert "c<sup>quai</sup>" in box and "taxe" in box  # stay arc: berth cost − w·h + tax
     assert "dès que w<sub>i</sub> &gt; 0" not in box
@@ -403,4 +488,4 @@ def test_build_poster_provenance_names_the_dashboard_page(tmp_path):
         encoding="utf-8"
     )
     assert "Hypothèses &amp; sources" not in html and "Hypothèses & sources" not in html
-    assert "« Méthode &amp; sources », section « Provenance (Q7) »" in html
+    assert "«\u00a0Méthode &amp; sources\u00a0», section «\u00a0Provenance (Q7)\u00a0»" in html

@@ -2,7 +2,7 @@
 
 Placeholders `{key}` are filled by `build.py` from `poster_numbers` and the seed loaders.
 Sources: spec §1.1 (question, verbatim), §4 (models), §5 (KG), §6 (multi-objective), §9.1
-(conclusions, verbatim), §12 (limits, in `cruise.app.texts`), §13 (references);
+(conclusions), §12 (limits, in `cruise.app.texts`), §13 (references);
 `docs/experiments.md` (results).
 """
 
@@ -13,6 +13,7 @@ HEADINGS: dict[str, str] = {
     "data": "Données et graphe de connaissances",
     "models": "Modèles",
     "results": "Résultats",
+    "answer": "Réponse à la question",
     "limits": "Limites et pistes",
     "references": "Références et sources",
 }
@@ -25,10 +26,13 @@ QUESTION = (
     "paquebot sur une croisière réelle de 7 nuits en Méditerranée occidentale, par rapport au "
     "planning publié et par rapport à une optimisation sans contexte ?"
 )
-DECISIONS = (
-    "<b>Décisions</b> : route entre deux ports, heures et donc vitesse de chaque leg dans les "
-    "créneaux portuaires, mesure de reprise en cas de perturbation ; arbitrage coût (carburant "
-    "+ EU ETS), sécurité, confort, temps à terre."
+DECISIONS_TITLE = "Décisions"
+# (icon in art/, title, wording)
+DECISIONS: tuple[tuple[str, str, str], ...] = (
+    ("route", "Route", "entre deux ports"),
+    ("hours", "Heures et vitesse", "de chaque leg, dans les créneaux portuaires"),
+    ("recovery", "Reprise", "mesure à prendre en cas de perturbation"),
+    ("tradeoff", "Arbitrage", "coût (carburant + EU ETS), sécurité, confort, temps à terre"),
 )
 
 STATUS_TAGS: dict[str, str] = {"verified": "[F]", "calculated": "[C]", "assumed": "[H]"}
@@ -49,23 +53,28 @@ PORT_NAMES: dict[str, str] = {
 }
 
 SHIP = (
-    '<b>Navire</b> <span class="tag">[F]</span> : {name} (IMO {imo}), longueur hors-tout '
+    '<b>Navire</b> <span class="tag F">[F]</span> : {name} (IMO {imo}), longueur hors-tout '
     "{loa} m, jauge brute {gt} GT, {pax_double} passagers en occupation double ({pax_max} au "
     "maximum)."
 )
-ITINERARY = '<b>Itinéraire publié</b> <span class="tag">[F]</span> : {ports}.'
+ITINERARY = (
+    '<b>Itinéraire publié</b> <span class="tag F">[F]</span> : {ports}. Arrivée finale '
+    'non publiée <span class="tag NV">[NV]</span>, supposée {t_end} après le départ '
+    '<span class="tag H">[H]</span>.'
+)
 SOURCES = (
     "<b>Sources</b> : navire — Bureau Veritas, Wikipedia (BV Fleet), CruiseMapper ; horaires — "
     "Cruisebound ; distances — NGA Pub. 151 ; ports — MedCruise, Global Ports Holding, "
     "CruiseMapper ; réglementation — textes OMI, UE, France, Espagne, Italie ; côtes — Natural "
     "Earth ; aires marines italiennes — OpenStreetMap. <b>Météo figée</b> : {synthetic} ; "
     "champs historiques Open-Meteo rejoués aux dates de la croisière "
-    '<span class="tag">[H]</span> : {replays}.'
+    '<span class="tag H">[H]</span> : {replays}.'
 )
 ENERGY = (
     "<b>Modèle énergétique</b> (diesel-électrique) : aucune consommation publique "
-    '<span class="tag">[NV]</span>, d\'où P(v) = P<sub>h</sub> + k·v<sup>n</sup> et '
-    "carburant = SFOC × énergie ; {params}."
+    '<span class="tag NV">[NV]</span>, d\'où P(v) = P<sub>h</sub> + k·v<sup>n</sup> et '
+    "carburant = SFOC × énergie ; {params}. Fioul lourd, épurateur supposé hybride "
+    '<span class="tag H">[H]</span>.'
 )
 ENERGY_PARAMS: tuple[tuple[str, str], ...] = (
     ("k_prop", "k"),
@@ -73,12 +82,15 @@ ENERGY_PARAMS: tuple[tuple[str, str], ...] = (
     ("p_hotel_mw", "P<sub>h</sub>"),
     ("sfoc_t_per_mwh", "SFOC"),
 )
-KG_CAPTION = "Schéma Neo4j : labels du cours (bleu) et labels ajoutés pour les modèles (orange, *)."
+KG_CAPTION = (
+    "Schéma Neo4j (extrait) : labels du cours (rouge) et labels ajoutés pour les modèles (gris, *)."
+)
 KG_FEEDS = (
-    "<b>Le KG alimente les modèles</b> : ports compatibles (Q1) → M3 ; φ ETS par leg (Q2) → M1, "
-    "M2 ; zones (Q3) → alertes ; situation → mesures (Q6) → M3 ; provenance (Q7) → page "
-    "« Méthode &amp; sources », section « Provenance (Q7) » du tableau de bord. Q1 signale le "
-    "conflit de sources sur le tirant d'eau de La Goulette."
+    "<b>Le KG alimente les modèles</b> : zones interdites (Q8) → M1 ; φ ETS par leg (Q2) → "
+    "M1, M2 ; règles à quai (Q9) → M2 ; taxe d'escale (Q10) → M2-DAG ; ports, mesures et règles "
+    "des options (Q1, Q6, Q11) → M3. <b>Et le tableau de bord</b> : zones traversées (Q3) ; page "
+    "« Méthode &amp; sources », section « Provenance (Q7) ». "
+    "Q1 signale le conflit de sources sur le tirant d'eau de La Goulette."
 )
 
 
@@ -192,7 +204,8 @@ MODELS: tuple[ModelBox, ...] = (
             "options de ses Measure (Q6) : conserver, retarder, réduire l'escale, sauter, "
             "substituer par un port compatible (Q1), permuter. Chaque option = M1 + M2-DAG, "
             "infaisable si une contrainte dure tombe ; choix lexicographique ci-dessus, exact "
-            "sur l'ensemble d'options défini et seulement sur lui.",
+            "sur l'ensemble d'options défini et seulement sur lui. Avec w<sub>i</sub> = 0, une "
+            "heure à terre perdue ne coûte rien dans ce choix : E6 fait varier w<sub>i</sub>.",
         ),
     ),
     ModelBox(
@@ -235,7 +248,7 @@ CAPTIONS: dict[str, str] = {
     ),
 }
 STORM_H_MAX = (
-    'H<sub>max</sub>\u00a0=\u00a0<span class="n">{value}</span> <span class="tag">[H]</span>'
+    'H<sub>max</sub>\u00a0=\u00a0<span class="n">{value}</span> <span class="tag H">[H]</span>'
 )
 SAFE_STATUS: dict[str, str] = {"faisable": "<b>faisable</b>", "infaisable": "<b>infaisable</b>"}
 # E5 zones ablation: the no-go crossings are also net missed alerts, so never add the two counts.
@@ -251,11 +264,11 @@ RESULTS_INTRO = (
     "Valeurs lues dans les sorties de <code>make experiments</code> : résultats du modèle sous "
     "ses hypothèses ; « — » = valeur absente."
 )
-RESULTS_COLUMNS = ("Exp.", "Résultat mesuré", "Conclusion légitime (spec)")
+RESULTS_COLUMNS = ("Exp.", "Résultat mesuré", "Conclusion légitime")
 
 
 class ResultRow(NamedTuple):
-    """One row of the results table: experiment, measured template, spec §9.1 conclusion."""
+    """One row of the results table: experiment, measured template, conclusion."""
 
     exp: str
     name: str
@@ -274,8 +287,10 @@ RESULTS: tuple[ResultRow, ...] = (
         "E1",
         "Publié vs optimisé",
         "M2 vs publié : {e1_gain_calm} (calme), {e1_gain_jul_2025} (juillet), "
-        "{e1_gain_mistral_2025_03} (Mistral), sous la littérature ; legs publiés dans les "
-        "limites : {e1_pub_in_limits} (Hs max {e1_pub_hs_max}).",
+        "{e1_gain_mistral_2025_03} (Mistral) ; carburant {e1_fuel_calm} (calme), sous la "
+        "littérature. Selon l'arrivée finale supposée [H] : de {e1_arrival_small} à "
+        "{e1_arrival_large}. Legs publiés dans les limites : {e1_pub_in_limits} (Hs max "
+        "{e1_pub_hs_max}).",
         "gain <b>sous les hypothèses du modèle</b>",
     ),
     ResultRow(
@@ -289,7 +304,8 @@ RESULTS: tuple[ResultRow, ...] = (
         "Tempête (Mistral rejoué)",
         "Tempête déclenchée au seuil de sensibilité {storm_h_max} ; à {h_safe}, itinéraire "
         "publié sans mesure : {e3_safe_status}. Mesure retenue : {e3_measure} ; Hs max "
-        "{e3_hs_max_u}, retard max {e3_delay_max_u}.",
+        "{e3_hs_max_u}, retard max {e3_delay_max_u}, {e3_exposure_u} au-dessus de "
+        "H<sup>comf</sup>{e3_exposure_rank}.",
         "valeur de la prise en compte de la météo <b>dans ce scénario</b>",
     ),
     ResultRow(
@@ -297,7 +313,7 @@ RESULTS: tuple[ResultRow, ...] = (
         "Réglementation",
         "Coût total (calme) : {e4_total_eua_0} à EUA\u00a0{eua_low}\u00a0€/t → "
         "{e4_total_eua_150} à {eua_high}\u00a0€/t ; legs couverts à 50\u00a0% par l'ETS qui "
-        "accélèrent : {e4_half_legs_faster} (hypothèse KKT : tous).",
+        "accélèrent : {e4_half_legs_faster}{e4_blocked}.",
         "sensibilité de la décision aux règles",
     ),
     ResultRow(
@@ -313,10 +329,38 @@ RESULTS: tuple[ResultRow, ...] = (
         "Sensibilité",
         "τ de Kendall minimal du classement M3 (tempête au seuil {storm_h_max}) : "
         "{e6_tau_min} ({e6_rows} lignes, base comprise) ; stabilité en partie construite "
-        "(paliers lexicographiques).",
-        "robustesse des recommandations",
+        "(paliers lexicographiques). {e6_shore}",
+        "robustesse au <b>modèle de carburant</b>, pas au prix d'une heure à terre",
     ),
 )
+
+# Built from the same CSV values as the table: E1 answers the first comparison, E5 the second.
+ANSWER: tuple[tuple[str, str], ...] = (
+    (
+        "Face au planning publié",
+        "Gain modeste : {e1_gain_calm} de coût et {e1_fuel_calm} de carburant (calme), à heures à "
+        "terre égales. Le temps est mieux réparti entre les legs.",
+    ),
+    (
+        "Face à une optimisation sans contexte",
+        "Le graphe apporte surtout la <b>conformité</b> : sans lui, {e5_violations} legs "
+        "traversent une zone interdite et le port de remplacement choisi est incompatible dans "
+        "{e5_incompatible} des fermetures testées. Sur le coût, l'écart de décision n'est que de "
+        "{e5_ets_regret}.",
+    ),
+    (
+        "Pour décider",
+        "Le dual donne le prix d'une heure à terre et M3 classe les mesures de reprise, mais le "
+        "choix final dépend de la valeur que la compagnie donne à cette heure.",
+    ),
+)
+E3_MOST_EXPOSED = " (la plus exposée des options faisables)"
+E4_BLOCKED = " ; {legs} est déjà au plus court que permettent ses créneaux"
+E6_SHORE_CHANGE = (
+    "À {w_same} par heure à terre [H], la mesure retenue ne change pas ; à {w_change}, M3 choisit "
+    "{measure}."
+)
+E6_SHORE_SAME = "La mesure retenue ne change pas jusqu'à {w_same} par heure à terre [H]."
 
 LIMITS_TITLE = "Limites"
 LEADS_TITLE = "Pistes"
@@ -351,9 +395,17 @@ REFERENCES: tuple[Reference, ...] = (
     Reference("Mannarini et al.", "2024", "VISIR-2, routage météo", "10.5194/gmd-17-4355-2024"),
 )
 ATTRIBUTIONS = (
-    "<b>Données</b> : météo Open-Meteo (CC BY 4.0) ; Copernicus Marine Service, "
-    "DOI 10.48670/mds-00373 ; distances NGA Pub. 151 ; côtes Natural Earth ; aires marines "
-    "italiennes © contributeurs OpenStreetMap (ODbL)."
+    "<b>Données</b> : météo Open-Meteo (CC BY 4.0) ; distances NGA Pub. 151 ; côtes Natural "
+    "Earth ; aires marines italiennes © contributeurs OpenStreetMap (ODbL)."
 )
-LEGEND = "[F] vérifié · [H] hypothèse · [C] calcul · [NV] non vérifié"
+LEGEND_TITLE = "Statut des valeurs"
+LEGEND: tuple[tuple[str, str], ...] = (
+    ("F", "vérifié"),
+    ("C", "calcul"),
+    ("H", "hypothèse"),
+    ("NV", "non vérifié"),
+)
+HERO_CREDIT = "Illustration, pas à l'échelle"
+FOOTER_TAG = "Projet étudiant"
+MOTTO = "Le graphe donne le contexte, la recherche opérationnelle prend la décision."
 SUPERVISOR = "Encadrement : {supervisor}"
