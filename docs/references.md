@@ -73,7 +73,7 @@ Knowledge graphs in maritime decision-making, from the spec's maritime OR paragr
 | NGA, *Distances Between Ports*, Pub. 151 (2001) | none | Port-to-port distances **[F]** |
 | MedCruise port pages | none | Port compatibility with the ship |
 | Open-Meteo, CC BY 4.0 | https://open-meteo.com/en/licence | Waves (MFWAM) and wind (ECMWF IFS), frozen replays |
-| Copernicus Marine Service | DOI 10.48670/mds-00373 | Reference wave data |
+| Copernicus Marine Service | DOI 10.48670/mds-00373 | Named in the spec for reference waves; not used, the replays come from Open-Meteo |
 | Eurostat SeaRoute | https://github.com/eurostat/searoute | Considered for the sea graph; not used (licence not verified) |
 
 Regulatory texts, port sources and every seed parameter's source are in `seed/sources.csv`, each row with its publisher, URL and retrieval date.

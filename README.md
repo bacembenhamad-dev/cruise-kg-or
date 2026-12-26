@@ -22,13 +22,16 @@ These decisions trade cost (fuel plus EU ETS carbon), safety (hard constraints),
 
 The first comparison is experiment E1 (published plan against the M2 plan), the second is E5 (the same pipeline with parts of the graph's context removed).
 
+**Answer, under the model's assumptions.** Against the published plan the gain is modest: −0.92 % of cost and −0.85 % of fuel on `calm`, with the same hours ashore. Against an optimisation without context, the graph mostly brings compliance: without it 3 legs cross a no-go zone and 1 of the 5 port closures tried leads to an incompatible substitute, while the ETS part changes the cost of the decision by only 10.74 €. After a storm M3 ranks the recovery measures, but its choice depends on what the company thinks an hour ashore is worth (E6).
+
 ## Architecture
 
 ```mermaid
 flowchart LR
     S["seed/<br/>ship, ports, regulations,<br/>sources, parameters"] -->|make seed| KG[("Neo4j<br/>knowledge graph")]
+    S -->|"timetable, sea graph,<br/>ship, parameters"| OR
     W["frozen weather<br/>snapshots"] --> M1
-    KG -->|"Cypher queries (Q1–Q11)"| M1
+    KG -->|"Cypher: zones (Q8), ETS and berth rules (Q2, Q9),<br/>port taxes (Q10), recovery rules (Q1, Q6, Q11)"| OR
     subgraph OR["Operations-research models"]
         M0["M0 Floyd<br/>distance checks"] --> M1["M1 Moore-Dijkstra<br/>weather routing"]
         M1 <-->|fixed point| M2["M2-PL schedule LP<br/>duals, ε-constraint"]
@@ -41,7 +44,7 @@ flowchart LR
     E --> P["A0 poster<br/>HTML and PDF"]
 ```
 
-The knowledge graph gives the models the ports compatible with the ship (and flags the contradictory draft at La Goulette), the ETS coverage of each leg, the zones to avoid, the recovery measures of each situation and the provenance of every parameter. The models write their runs back to it for comparison. The decomposition into M1 then M2, repeated to a fixed point, is exact for each sub-problem but guarantees no global optimum.
+The knowledge graph gives the models the zones to avoid (Q8), the ETS coverage of each leg and stay (Q2, Q9), the stay tax (Q10), the ports compatible with the ship (Q1, which also flags the contradictory draft at La Goulette) and the recovery measures of each situation with their rules (Q6, Q11). The dashboard also reads the zones crossed (Q3) and the provenance of ports, rules and routes (Q7). Q4 and Q5 read back the stored sea graph and port windows and only serve the tests: the models take the sea graph, the timetable, the ship and the parameters from `seed/`. The models write their runs back to it for comparison. The decomposition into M1 then M2, repeated to a fixed point, is exact for each sub-problem but guarantees no global optimum.
 
 ## Models
 
@@ -61,12 +64,12 @@ Formulations, parameters and the differences from the design spec are in [`docs/
 Experiments E0–E6 of the spec, rerun by `make experiments`. Every number below is measured and is copied from [`docs/experiments.md`](docs/experiments.md), which has the tables, the hypotheses and what each experiment does not show. They hold under the model's assumptions (fuel model calibrated without manufacturer data, replayed weather, company-policy thresholds), not against the real ship. **[H]** marks an assumed value.
 
 - **[E0 Calibration](docs/experiments.md#e0--calibration):** the six itinerary legs lie inside ±8 % of NGA Pub. 151 on the sea graph (ratios 0.99 to 1.05); calm fuel is 116.32 t/day at 15 kn and 231.90 t/day at 21.8 kn, within 0.28 % of the spec's plausibility figures. That fuel check is circular: the model is plausible, not validated.
-- **[E1 Published against optimised](docs/experiments.md#e1--published-vs-optimised):** on `calm` the M2 plan costs 607529.43 € against 613141.24 € published, **−0.92 %** (−0.89 % on `jul_2025` and on `mistral_2025_03`), below the 1–3.5 % of the literature. Time moves between legs and hours ashore stay at 49.00. The published plans stay within the limits at their published hours in all three scenarios (Hs max 4.28 m on Mistral, against H_safe = 5 m **[H]**). Pareto front on `calm`: from 49 to 59 h ashore the cost rises from 607529.43 to 665172.50 € and the dual slope from 3180.39 to 10955.10 €/h.
+- **[E1 Published against optimised](docs/experiments.md#e1--published-vs-optimised):** on `calm` the M2 plan costs 607529.43 € against 613141.24 € published, **−0.92 %** (−0.89 % on `jul_2025` and on `mistral_2025_03`). Fuel falls by 0.85 %, below the 1–3.5 % of the literature. The final arrival at Marseille is not published: it is assumed 160.8 h after departure **[H]**, and between 155.5 and 165 h the gain ranges from −0.79 to −1.66 %. Time moves between legs and hours ashore stay at 49.00. The published plans stay within the limits at their published hours in all three scenarios (Hs max 4.28 m on Mistral, against H_safe = 5 m **[H]**). Pareto front on `calm`: from 49 to 59 h ashore the cost rises from 607529.43 to 665172.50 € and the dual slope from 3180.39 to 10955.10 €/h.
 - **[E2 Bracketing](docs/experiments.md#e2--bracketing-pl--opt--dag):** PL ≤ OPT ≤ DAG holds on all 22 rows. On `calm` the tangent LP is 4596.60 € under OPT at J = 3 and 24.28 € under at J = 33; the DAG is 0.14 € over at Δ = 7.5 min. In the two-leg slice around La Goulette the admissible region is a triangle and the M2 optimum, (37.00, 14.14) h at 607529.43 €, is one of its vertices.
-- **[E3 Storm](docs/experiments.md#e3--storm-mistral-replay):** the Mistral replay creates a storm situation only below the default limit: in the H_max sweep M1 finds no route Marseille → Barcelona at the published hours at 4.0, 3.8 and 3.5 m, and finds one from 4.2 to 5.0 m. At the default H_safe = 5 m the published plan stays feasible (published Hs max 4.28 m). E3 runs M3 at the sensitivity threshold H_max = 4.0 m **[H]**, which is not a company limit: M3 enumerates 11 options, 8 feasible and 3 not; it keeps the itinerary by shortening the Barcelona stay by 4 h, at 640913.66 € with Hs max 3.96 m.
-- **[E4 Regulation](docs/experiments.md#e4--regulation):** from 0 to 150 €/t of EUA the `calm` ETS cost rises from 0.00 to 231094.85 €. The speed effect is small and only partly the one predicted: LGO → PMO (50 % ETS) speeds up from 14.11 to 14.33 kn while BCN → LGO stays at 13.09 kn. The 2024 phase-in gives an ETS cost of 55471.48 € against 138668.98 € in 2026.
+- **[E3 Storm](docs/experiments.md#e3--storm-mistral-replay):** the Mistral replay creates a storm situation only below the default limit: in the H_max sweep M1 finds no route Marseille → Barcelona at the published hours at 4.0, 3.8 and 3.5 m, and finds one from 4.2 to 5.0 m. At the default H_safe = 5 m the published plan stays feasible (published Hs max 4.28 m). E3 runs M3 at the sensitivity threshold H_max = 4.0 m **[H]**, which is not a company limit: M3 enumerates 11 options, 8 feasible and 3 not; it keeps the itinerary by shortening the Barcelona stay by 4 h, at 640913.66 € (Barcelona tax included, so not comparable with the E1 costs) with Hs max 3.96 m. That is also the feasible option with the most hours above H_comf (50.53 h).
+- **[E4 Regulation](docs/experiments.md#e4--regulation):** from 0 to 150 €/t of EUA the `calm` ETS cost rises from 0.00 to 231094.85 €. The speed effect is small and only partly the one predicted: LGO → PMO (50 % ETS) speeds up from 14.11 to 14.33 kn while BCN → LGO stays at 13.09 kn, already at the shortest time its port windows allow (37.00 h). The 2024 phase-in gives an ETS cost of 55471.48 € against 138668.98 € in 2026.
 - **[E5 Ablation of the KG context](docs/experiments.md#e5--ablation-of-the-kg-context):** without the zones, 3 legs cross the no-go zone (LGO → PMO, PMO → NAP, NAP → LIV). With a uniform ETS share the plan's ETS cost is misestimated by 37057.14 €, but the decision regret is only ≈ 10.74 €: the error is in the estimate, hardly in the decision. Without the port filter M3 picks an incompatible substitute (VFR) for the Barcelona closure, 1 of the 5 closures tried.
-- **[E6 Sensitivity](docs/experiments.md#e6--sensitivity):** the ranking of the M3 storm options does not move: Kendall τ = 1.00 on all 9 rows (the base and 8 perturbations of k, SFOC, P_h and n). The M2 gain ranges from −0.60 % to −1.15 %.
+- **[E6 Sensitivity](docs/experiments.md#e6--sensitivity):** the ranking of the M3 storm options does not move: Kendall τ = 1.00 on all 9 rows (the base and 8 perturbations of k, SFOC, P_h and n). The M2 gain ranges from −0.60 % to −1.15 %. The choice does depend on the value of an hour ashore, 0 € by default **[H]**: M3 still shortens Barcelona by 4 h at 3000 €/h, by 2 h at 3500 and 6000 €/h, and delays the departure by 2 h at 8000 €/h.
 
 ## Dashboard
 
@@ -106,7 +109,7 @@ make test              # unit tests
 make test-int          # integration tests against Neo4j
 make seed              # load seed/ into the graph
 make app               # dashboard: http://localhost:8501
-make experiments       # E0–E6 into outputs/experiments/ (about 2 minutes)
+make experiments       # E0–E6 into outputs/experiments/ (about 3 minutes)
 make poster            # A0 poster HTML into outputs/poster/ (after make experiments)
 make poster-pdf        # poster PDF with the host's Microsoft Edge (after make poster)
 ```
@@ -114,7 +117,7 @@ make poster-pdf        # poster PDF with the host's Microsoft Edge (after make p
 Neo4j Browser: http://localhost:7474 (user `neo4j`, password from `.env`).
 
 - `make test-int` wipes the graph (Neo4j Community has a single user database). `make seed` rebuilds everything derived from `seed/` and keeps saved runs, which live only in the graph, but `make test-int` deletes them for good.
-- Host Python virtualenvs are blocked by Windows App Control on the author's machine, so never `uv run` on the host.
+- Python runs in the containers only: the `make` targets call `uv run` inside Docker, never on the host.
 - `make poster-pdf` needs a POSIX shell (Git Bash on Windows): its recipe uses `test`, `sleep`, `wc` and `grep`. Run it from Git Bash, not from `cmd.exe` or PowerShell.
 
 ## Commands
@@ -126,8 +129,8 @@ Neo4j Browser: http://localhost:7474 (user `neo4j`, password from `.env`).
 - **No global optimum.** The problem is decomposed (routes by M1, then hours and speeds by M2, repeated to a fixed point). Each sub-problem is solved exactly, the whole is not, and a `NoRoute` from M1 is not a proof of infeasibility.
 - **Fuel model without manufacturer data.** No consumption figure is public for the ship; the model is calibrated on the pod power and on measurements of a Voyager-class diesel-electric ship. Results are best read in relative terms, and E6 shows the M2 gain moving between −0.60 % and −1.15 %.
 - **Replayed weather.** The scenarios are frozen 2025 fields shifted onto the 2026 timeline (and one synthetic calm scenario), never the weather of the cruise.
-- **Thresholds are assumptions.** H_safe = 5 m, H_comf = 2.5 m and the 45 kn wind limit are company-policy values **[H]**; no regulation fixes an Hs limit. The scrubber type, the port closures and the Barcelona tax column assignment are also assumed or inferred.
-- **Modest gains expected.** The literature reports 1–3.5 % from speed optimisation on a fixed schedule, and this project measures −0.92 %.
+- **Thresholds are assumptions.** H_safe = 5 m, H_comf = 2.5 m and the 45 kn wind limit are company-policy values **[H]**; no regulation fixes an Hs limit. The scrubber type, the port closures, the final arrival hour, the value of an hour ashore and the Barcelona tax column assignment are also assumed or inferred.
+- **Modest gains expected.** The literature reports 1–3.5 % of fuel from speed optimisation on a fixed schedule, and this project measures −0.85 % of fuel (−0.92 % of cost).
 
 **Directions:** a unified space-time model (Wang, Mao & Eriksson 2019), calibration on AIS data, the ship's response operators for real comfort, shore power and FuelEU at fleet level.
 
@@ -150,9 +153,10 @@ Seed values are labelled `verified`, `calculated` or `assumed` (`seed/parameters
 
 ## Layout
 ```
-src/cruise/      → package: config, data loaders, kg (driver, schema, seed, queries), models, app, experiments (E0–E6)
+src/cruise/      → package: config, data loaders, kg (driver, schema, seed, queries), models, app, experiments (E0–E6), poster
 seed/            → hand-curated reference data, every row cites a source in seed/sources.csv
 conf/config.yaml → non-secret settings
+streamlit_app.py → entry point of the online dashboard (docs/commands.md, "Online dashboard")
 tests/unit       → fast tests (no services)
 tests/integration→ tests against the Neo4j container
 docker/          → Dockerfile (base/dev/app stages) + docker-compose.yml (neo4j, dev, app)

@@ -200,7 +200,7 @@ The values are `recovery.delays_h`, `recovery.shorten_h` and `recovery.substitut
 
 $$\bigl(\text{alerts},\ \text{calls lost},\ \text{calls changed},\ \text{cost},\ \text{id}\bigr)$$
 
-Safety is the hard tier (feasibility itself). Alerts are the compliance flags (a contradictory draft, an unverifiable daily cap). "Calls lost, then changed" ranks the sold itinerary above euros **[H]**. The result is **exact on the enumerated option set, and only on it.** The full option table is printed so the trade-offs stay visible. `make recover` writes no run to the graph.
+Safety is the hard tier (feasibility itself). Alerts are the compliance flags (a contradictory draft, an unverifiable daily cap). "Calls lost, then changed" ranks the sold itinerary above euros **[H]**. The result is **exact on the enumerated option set, and only on it.** The full option table is printed so the trade-offs stay visible. The cost includes the stay tax, and at the default $w_i = 0$ an hour ashore lost to a measure costs nothing: the storm choice moves from « Réduire l'escale de BCN de 4 h » to « de 2 h » between 3000 and 3500 €/h and to « Retarder de 2 h » between 6000 and 8000 €/h (`docs/experiments.md`, E6). `make recover` writes no run to the graph.
 
 ## Differences from spec §4
 
@@ -217,6 +217,7 @@ Safety is the hard tier (feasibility itself). Alerts are the compliance flags (a
 | M2-DAG | "M1 re-run per departure slot" | M1 is not re-run: each leg keeps its fixed-point route and is re-flown at each slot (weather and limits re-read, an unsafe arc pruned) |
 | M2-DAG | A few thousand arcs | 92 nodes and 567 arcs on `calm` at $\Delta = 15$ min |
 | M2-DAG | Stay arc cost $-w_i(\tau''-\tau)$, hence negative arcs; sail arc cost fuel plus ETS | A stay arc costs berth fuel plus ETS, minus $w_i\,(\tau''-\tau)$, plus the tax, and a sail arc also carries the hotel burn at sea (`m2_dag.py`). With the default $w_i = 0$ no arc is negative; they appear only when $w_i$ is set large (`--w 5000` **[H]**: 190 of 567 arcs) |
+| Zones | The cetacean speed advice (Pelagos, PSSA) as a soft constraint of a scenario | Not implemented: `speed_advice_kn` stays in the seed and the PSSA is only an alert zone |
 | M3 | "Retarder (élargir la fenêtre)" | A shift of the published hours, not a widened window |
 | M3 | Lexicographic choice or ε-constraint | Lexicographic only; one situation at a time; the Palma daily cap is an alert, not a filter; no `GROUNDED_IN` edge (no seeded regulation grounds H_safe, a closure or a data conflict) |
 | M3 | Choice « sécurité > conformité > coût/satisfaction » | Safety is the feasibility status, then alerts, then **calls lost, then calls changed**, then cost; there is no satisfaction term (`recovery.ranked`) |
