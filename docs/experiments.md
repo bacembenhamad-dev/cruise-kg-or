@@ -19,7 +19,7 @@ The experiments of spec §9.1, run from one command. Every measured number below
 | E5 | 8.0 |
 | E6 | 67.4 |
 
-One run each, not benchmarks. Plans are cached per (scenario, H_max) inside one batch, so an experiment that reuses an earlier plan is faster: E2 took 0.2 s here because E1 had already built both of its plans; run alone it builds the Mistral plan itself (2.5 s in the subset run below).
+One run each, not benchmarks. E1 and E6 were re-run on 2026-12-26 after adding the tables `arrival_calm` (E1) and `shore_value` (E6), with 5 more M3 runs in E6; their other values did not change. Plans are cached per (scenario, H_max) inside one batch, so an experiment that reuses an earlier plan is faster: E2 took 0.2 s here because E1 had already built both of its plans; run alone it builds the Mistral plan itself (2.5 s in the subset run below).
 
 The E2 files the poster reads (`e2_bracket.csv`, `e2_bracket_calm.*` and the two-leg slice `e2_lp2d.*`) come from a later, separate `make experiments EXP="E2"` run with the code committed as `1c67ea0` (P11 Task 2), so `e2.md` says `Durée : 5.5 s`, not the 0.2 s above; `cmp` finds its `e2_bracket.csv` identical to the batch before P11 (`outputs/experiments_before_p11/`).
 
@@ -34,12 +34,12 @@ The E2 files the poster reads (`e2_bracket.csv`, `e2_bracket_calm.*` and the two
 | Exp. | Spec hypothesis | This run |
 |---|---|---|
 | E0 | met | the six legs inside ±8 % of Pub. 151; calm fuel within 0.28 % of §2.2 |
-| E1 | **partly met** | time is redistributed between legs, but the gain is −0.92 % (calm), below the 1–3.5 % of the literature; the published plans stay within the limits at their published hours in all three scenarios |
+| E1 | **partly met** | time is redistributed between legs, but the gain is −0.92 % of cost and −0.85 % of fuel (calm), below the 1–3.5 % of fuel of the literature; the published plans stay within the limits at their published hours in all three scenarios |
 | E2 | met | PL ≤ OPT ≤ DAG on all 22 rows; the gaps shrink as J grows and Δ falls (not at every DAG step) |
 | E3 | met in this scenario | arcs pruned, departure delays and M3 measures found; no feasible option or sweep point exceeds its Hs cap |
 | E4 | **partly met** | carbon cost rises with the EUA price; one of the two 50 % legs speeds up, the other does not move |
 | E5 | met | an incompatible substitute (BCN closure only, 1 of 5), a misestimated ETS cost and 9 missed zone alerts, of which 3 are the no-go crossings and 6 are crossings the full-context plan also makes (net of those: 3) |
-| E6 | met for one decision | the M3 storm ranking is identical under all 8 perturbations (Kendall τ = 1.00) |
+| E6 | met for the fuel model only | the M3 storm ranking is identical under all 8 perturbations (Kendall τ = 1.00), but the chosen measure changes when an hour ashore is worth 3500 €/h or more |
 
 ## E0 — Calibration
 
@@ -158,8 +158,22 @@ Table `pareto_calm` (`e1_pareto_calm.csv`):
 | 58.00 | 58.00 | 655254.77 | 47725.34 | 8968.61 | 8968.61 | 8968.61 | 0.00 | True |
 | 59.00 | 59.00 | 665172.50 | 57643.06 | 10955.10 | — | 10955.10 | 0.00 | True |
 
+Table `arrival_calm` (`e1_arrival_calm.csv`), first row the plan's own final arrival, then other hours **[H]** with the routes kept:
+
+| Arrivée finale (h) | Vitesse publiée du dernier leg (kn) | Coût publié (€) | Coût M2 (€) | Écart total (%) | Écart carburant (%) | Statut |
+|---|---|---|---|---|---|---|
+| 160.80 | 14.78 | 613141.24 | 607529.43 | -0.92 | -0.85 | ok |
+| 155.50 | 21.60 | 643047.96 | 632359.68 | -1.66 | -1.56 | ok |
+| 157.00 | 19.11 | 629078.54 | 622150.88 | -1.10 | -1.03 | ok |
+| 158.00 | 17.74 | 622817.65 | 617411.39 | -0.87 | -0.81 | ok |
+| 159.00 | 16.56 | 618267.28 | 613372.48 | -0.79 | -0.74 | ok |
+| 160.00 | 15.52 | 615013.49 | 609918.32 | -0.83 | -0.77 | ok |
+| 162.00 | 13.80 | 611291.84 | 604729.20 | -1.07 | -1.00 | ok |
+| 163.00 | 13.07 | 610447.17 | 603260.68 | -1.18 | -1.10 | ok |
+| 165.00 | 11.83 | 610171.27 | 602073.61 | -1.33 | -1.24 | ok |
+
 **Result: partly met.**
-- **The gain is below the literature range.** M2 lowers the total cost by 0.92 % on `calm` (613141.24 → 607529.43 €), 0.89 % on `jul_2025` and 0.89 % on `mistral_2025_03`. "Gain modeste" holds, but the size is under the 1–3.5 % the spec quotes from the literature: that part of the hypothesis is not met. Fuel falls from 632.49 to 627.09 t and CO₂ from 1969.56 to 1952.76 t on `calm`.
+- **The gain is below the literature range.** M2 lowers the total cost by 0.92 % on `calm` (613141.24 → 607529.43 €), 0.89 % on `jul_2025` and 0.89 % on `mistral_2025_03`. "Gain modeste" holds, but the size is under the 1–3.5 % the spec quotes from the literature: that part of the hypothesis is not met. The literature range is about fuel, which falls by 0.85 % on `calm`, from 632.49 to 627.09 t (CO₂ from 1969.56 to 1952.76 t).
 - **Time is redistributed between legs, as expected.** Hours ashore stay at 49.00 and M2 moves sea time: on `calm`, MRS → BCN 13.00 → 14.00 h, BCN → LGO 39.00 → 37.00 h, NAP → LIV 16.50 → 18.38 h, LIV → MRS 16.80 → 15.92 h. The fast published NAP → LIV leg (17.38 kn) drops to 15.60 kn, the speed M2 also gives LIV → MRS. The three scenarios redistribute in the same way.
 - **The published plans are within the limits at their published hours, in all three scenarios.** Each published route re-flown at its published departure hour and speed is `Dans les limites` on all 18 legs, so the totals `Statut` stays `ok` (no « publié hors limites ») and the three published costs are costs of plans inside the limits. The highest Hs met is 4.28 m on the Mistral MRS → BCN leg (3.98 m on BCN → LGO), 1.98 m on `jul_2025` (LIV → MRS) and 0.00 m on `calm`.
 - **LP solve time:** 0.02 s per scenario (notes of `e1.md`), under the spec §9.2 target of 2 s.
@@ -169,6 +183,7 @@ Table `pareto_calm` (`e1_pareto_calm.csv`):
 
 **What E1 does not show.**
 - The size of the gain depends on the uncalibrated fuel model: under the E6 perturbations it ranges from −0.60 % to −1.15 %.
+- The final arrival at Marseille is not published **[NV]**. It is set 160.80 h after departure, from the mean published speed of the other legs **[H]**, so the last leg of the "published" plan is partly assumed. Between 155.5 and 165 h the gain ranges from −0.79 to −1.66 % (table `arrival_calm`): its sign holds, its size does not.
 - The published Mistral plan is within the limits because H_safe is 5 m **[H]**: its MRS → BCN leg meets 4.28 m, above the 4.2 and 4.0 m values of the E3 sweep **[H]**, so under either of those caps that leg would be out of the limits. On `calm` (Hs 0 everywhere) the check cannot fail. The table prints Hs only; `Dans les limites` also checks the wind, whose maximum is not printed.
 - Hours ashore are equal on both sides because an hour ashore is worth 0 € in the objective (seed `shore_value_eur_per_h` **[H]**); the front is the only place where time ashore is traded against cost.
 
@@ -391,7 +406,7 @@ Phase-in years, `calm` (`e4_phase_in.csv`):
 
 **Result: partly met.**
 - **Carbon cost rises with the price: met.** On `calm` the ETS cost goes from 0.00 to 231094.85 € and the total from 468852.39 to 699974.41 €; on Mistral the ETS cost reaches 236710.54 €. Fuel hardly moves (627.08 to 627.12 t on `calm`).
-- **Higher speeds on the 50 % legs: partly met.** As the price rises, LGO → PMO (φ = 0.50) speeds up from 14.11 to 14.33 kn on `calm` (13.89 to 14.10 kn on Mistral) and the next leg, PMO → NAP (φ = 1.00), slows from 14.15 to 13.89 kn (14.42 to 14.17 kn): time moves to the leg where carbon costs more, the direction the KKT reading predicts. The other 50 % leg, BCN → LGO, stays at 13.09 kn at every price, the slowest leg of the plan, and the other legs do not move. The effect is small and the 50 % legs are not faster than the others in absolute terms.
+- **Higher speeds on the 50 % legs: partly met.** As the price rises, LGO → PMO (φ = 0.50) speeds up from 14.11 to 14.33 kn on `calm` (13.89 to 14.10 kn on Mistral) and the next leg, PMO → NAP (φ = 1.00), slows from 14.15 to 13.89 kn (14.42 to 14.17 kn): time moves to the leg where carbon costs more, the direction the KKT reading predicts. The other 50 % leg, BCN → LGO, stays at 13.09 kn at every price, the slowest leg of the plan, and the other legs do not move. It cannot sail faster: M2 already leaves Barcelona at the end of its window (24.00 h, `dep_hi_1` binds) and reaches La Goulette at the start of its own (61.00 h, `arr_lo_2` binds), so its 37.00 h are the shortest the windows allow, even at 0 €/t. The effect is small and the 50 % legs are not faster than the others in absolute terms.
 - **Duals (the dual, not a one-sided slope, as the P5 follow-up asked).** Three binding rows carry a dual that grows with the price on `calm`: `arr_lo_2` from 635.66 to 909.08 €/h, `dep_lo_4` from 965.86 to 1826.60 €/h, `arr_hi_1` from 186.88 to 437.28 €/h. Three more rows bind with a 0.00 dual at every price (`arr_lo_4`, `dep_lo_2`, `dep_hi_1`). Row names: `arr` / `dep` arrival / departure, `lo` / `hi` earliest / latest window bound, the index the call (1 BCN, 2 LGO, 4 NAP). A binding row with a zero dual is a degenerate vertex: tightening it can still cost money (`active_duals`); E4 does not print the one-sided slopes that would show it.
 - **Phase-in.** 2024 (φ 0.4 / 0.2 / 0.2 / 0.4 / 0.4 / 0.4) gives an ETS cost of 55471.48 € against 138668.98 € in 2026, with the same fuel (627.08 and 627.09 t).
 
@@ -460,6 +475,18 @@ Table `sensitivity` (`e6_sensitivity.csv`):
 **Result: met for this decision.** τ = 1.00 under every perturbation: the same 8 feasible options in the same order, « Réduire l'escale de BCN de 4 h » first every time. The `calm` M2 cost ranges from 486023.55 € (SFOC × 0.8) to 729035.32 € (SFOC × 1.2). The gain of M2 over the published plan ranges from −0.60 % (n = 2.4) to −1.15 % (n = 3.5); it reaches the literature's 1 % only under k × 1.2 (−1.04 %), P_h × 0.8 (−1.07 %) and n = 3.5 (−1.15 %), and SFOC ± 20 % leaves it at −0.92 %.
 
 **Conclusion légitime (spec):** « robustesse des recommandations ».
+
+**The value of an hour ashore changes the choice.** The seed sets it to 0 €/h **[H]**, so M3 gives no price to the hours a measure takes from the passengers, while the E1 front prices them at 3180.39 €/h or more. Table `shore_value` (`e6_shore_value.csv`), same storm; `Coût hors valeur (€)` leaves out the value credited to the hours ashore:
+
+| Valeur d'une heure à terre (€/h) | Option choisie (M3) | Coût hors valeur (€) | Heures à terre | Exposition (h) | Statut |
+|---|---|---|---|---|---|
+| 0.00 | Réduire l'escale de BCN de 4 h | 640913.66 | 45.00 | 50.53 | ok |
+| 3000.00 | Réduire l'escale de BCN de 4 h | 640913.66 | 45.00 | 50.53 | ok |
+| 3500.00 | Réduire l'escale de BCN de 2 h | 650894.27 | 48.00 | 46.63 | ok |
+| 6000.00 | Réduire l'escale de BCN de 2 h | 668943.72 | 51.75 | 44.82 | ok |
+| 8000.00 | Retarder de 2 h le départ de MRS | 698610.04 | 56.25 | 35.71 | ok |
+
+The recommendation is therefore robust to the fuel model, not to this company choice.
 
 **What E6 does not show.** Part of the stability is built in: the lexicographic tiers (alerts, calls lost, calls changed **[H]**) split the 8 options into blocks no fuel parameter can reorder (the five that keep the itinerary, then the two substitutes, then the skip); only the order inside a block depends on euros. The perturbations are one at a time, not joint, and cover one storm situation. They test the model's internal sensitivity, not its accuracy.
 

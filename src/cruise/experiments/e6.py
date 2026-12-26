@@ -1,5 +1,6 @@
 """E6 — sensitivity of the fuel model: k, SFOC and the hotel load ±20 %, n ∈ {2.4, 3.5}; does the
-M3 option ranking stay stable (spec §9.1)?"""
+M3 option ranking stay stable (spec §9.1)? Also the M3 choice against the value of an hour
+ashore, which the seed sets to 0 €/h."""
 
 import math
 from collections.abc import Mapping, Sequence
@@ -7,14 +8,16 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from neo4j import Driver
 from scipy.stats import kendalltau
 
 from cruise.data.fleet import load_ship
 from cruise.data.seed_files import Param, load_parameters
 from cruise.experiments.common import Env, ExperimentResult, rebuild_context, safe
 from cruise.models import m2
+from cruise.models.m2 import M2Context
 from cruise.models.recover import RecoveryRun, recover_run
-from cruise.models.recovery import ranked
+from cruise.models.recovery import OptionResult, ranked
 from cruise.viz.figures import tornado_figure
 
 COLUMNS = [
@@ -25,6 +28,14 @@ COLUMNS = [
     "Option choisie (M3)",
     "Classement M3",
     "τ de Kendall",
+    "Statut",
+]
+SHORE_COLUMNS = [
+    "Valeur d'une heure à terre (€/h)",
+    "Option choisie (M3)",
+    "Coût hors valeur (€)",
+    "Heures à terre",
+    "Exposition (h)",
     "Statut",
 ]
 OK = "ok"
@@ -113,8 +124,31 @@ def storm_ranking(run: RecoveryRun) -> tuple[list[str], str]:
     return [], "aucune situation STORM_LEG"
 
 
+def storm_choice(run: RecoveryRun) -> OptionResult | None:
+    """The option chosen for the first solved storm situation that has one."""
+    return next((s.chosen for s in run.solved if s.chosen is not None), None)
+
+
+def shore_value_table(c: M2Context, driver: Driver, values: Sequence[float]) -> pd.DataFrame:
+    """M3 storm choice for each value (€/h) of an hour ashore. `Coût hors valeur (€)` adds back
+    the value credited to the hours ashore, so the rows compare."""
+    rows = []
+    for w in map(float, values):
+        out, err = safe(
+            lambda w=w: recover_run(c, driver, closed=[], situations=["STORM_LEG"], w_eur_per_h=w)
+        )
+        best = storm_choice(out) if out is not None else None
+        if best is None:
+            rows.append([w, "", *[math.nan] * 3, err or "aucune option M3 faisable"])
+            continue
+        cost = best.total_eur + w * best.ashore_h
+        rows.append([w, best.option.label, cost, best.ashore_h, best.exposure_h, OK])
+    return pd.DataFrame(rows, columns=SHORE_COLUMNS)
+
+
 def run(env: Env) -> ExperimentResult:
-    """E6: each perturbation's calm plan and storm M3 ranking, compared with the base's."""
+    """E6: each perturbation's calm plan and storm M3 ranking, compared with the base's, then
+    the storm choice against the value of an hour ashore."""
     exp = env.cfg["experiments"]
     storm, h_storm = exp["storm_scenario"], float(exp["storm_h_max_m"])
 
@@ -151,9 +185,12 @@ def run(env: Env) -> ExperimentResult:
         )
 
     table = sensitivity_table(rows)
+    shore = shore_value_table(storm_c, env.driver, exp["shore_value_eur_per_h"])
     notes = [
         "Hypothèse : classement des décisions stable",
         "Conclusion légitime : robustesse des recommandations",
+        "Cette robustesse porte sur le modèle de carburant. La table shore_value fait varier la "
+        "valeur d'une heure à terre [H], nulle par défaut, et la mesure choisie peut en dépendre.",
         f"Perturbations de ±{100 * float(exp['perturbation']):.0f} % sur k, SFOC et la charge "
         "hôtelière, et n ∈ {2,4 ; 3,5} : valeurs de sensibilité [H], pas des mesures.",
         f"Pour n ≠ 3, k est recalibré pour garder la puissance de propulsion à {anchor:g} kn "
@@ -170,5 +207,9 @@ def run(env: Env) -> ExperimentResult:
     if np.isnan(table.loc[0, "Coût M2 (€)"]):  # no base plan: no reference for the bars
         figures = {}
     return ExperimentResult(
-        "E6", "Sensibilité du modèle carburant", {"sensitivity": table}, figures, tuple(notes)
+        "E6",
+        "Sensibilité du modèle carburant",
+        {"sensitivity": table, "shore_value": shore},
+        figures,
+        tuple(notes),
     )

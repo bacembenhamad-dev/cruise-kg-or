@@ -10,6 +10,7 @@ from cruise.experiments.e6 import (
     perturbations,
     recalibrated_k,
     sensitivity_table,
+    shore_value_table,
 )
 from cruise.models.dijkstra import NoRoute
 from cruise.models.recover import RecoveryRun, SolvedSituation
@@ -117,6 +118,24 @@ def _storm_run(labels):
     return RecoveryRun([], [], [SolvedSituation(_SIT, "BCN", [], results, results[0])])
 
 
+def test_shore_value_table_adds_the_credited_value_back(monkeypatch):
+    seen = []
+
+    def fake_recover(c, driver, *, closed, situations, w_eur_per_h):
+        seen.append(w_eur_per_h)
+        if w_eur_per_h == 9.0:
+            raise SnapshotError("hors fenêtre")
+        return _storm_run(["A", "B"])
+
+    monkeypatch.setattr(e6, "recover_run", fake_recover)
+    df = shore_value_table(None, None, [0, 10, 9])
+    assert seen == [0.0, 10.0, 9.0]
+    hours = df.loc[1, "Heures à terre"]
+    assert list(df["Coût hors valeur (€)"])[:2] == pytest.approx([1.0, 1.0 + 10 * hours])
+    assert df.loc[1, "Option choisie (M3)"] == "A"
+    assert df.loc[2, "Statut"] == "hors fenêtre" and np.isnan(df.loc[2, "Heures à terre"])
+
+
 def test_e6_run_shapes_and_failures(calm_ctx, calm_plan, monkeypatch):
     env = _env(calm_ctx)
     seen = []
@@ -147,7 +166,7 @@ def test_e6_run_shapes_and_failures(calm_ctx, calm_plan, monkeypatch):
     monkeypatch.setattr(e6, "recover_run", fake_recover)
     r = e6.run(env)
     assert (r.name, r.title) == ("E6", "Sensibilité du modèle carburant")
-    assert set(r.tables) == {"sensitivity"} and set(r.figures) == {"tornado"}
+    assert set(r.tables) == {"sensitivity", "shore_value"} and set(r.figures) == {"tornado"}
     df = r.tables["sensitivity"]
     assert len(df) == 9 and df.loc[0, "Perturbation"] == "base"
     assert df.loc[0, "τ de Kendall"] == pytest.approx(1.0)
@@ -155,6 +174,7 @@ def test_e6_run_shapes_and_failures(calm_ctx, calm_plan, monkeypatch):
     assert df.loc[6, "τ de Kendall"] == pytest.approx(-1.0)
     assert np.isnan(df.loc[7, "τ de Kendall"]) and df.loc[7, "Statut"] == "hors fenêtre"
     assert np.isnan(df.loc[8, "Coût M2 (€)"]) and df.loc[8, "Statut"] == "MRS → BCN"
+    assert list(r.tables["shore_value"]["Option choisie (M3)"]) == ["A"] * 5
     assert seen[0] == {} and "k_prop" in seen[-1] and "n_exp" in seen[-1]
     assert any(n.startswith("Hypothèse : ") for n in r.notes)
     assert any(n.startswith("Conclusion légitime : ") for n in r.notes)

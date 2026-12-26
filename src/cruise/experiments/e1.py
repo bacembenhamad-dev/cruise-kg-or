@@ -1,12 +1,14 @@
 """E1 — published timetable vs M2-optimised plan, with the dual-slope Pareto front (spec §9.1)."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 
 from cruise.experiments.common import Env, ExperimentResult, safe
 from cruise.models.m2 import CruisePlan, M2Context
+from cruise.models.m2_lp import evaluate_schedule, solve_schedule
 from cruise.models.pareto import pareto_front, pareto_table, retime_routes
 from cruise.models.routing import retime_route
 from cruise.viz.figures import pareto_figure, speeds_figure
@@ -33,6 +35,15 @@ LEGS_COLUMNS = [
     "Heures de mer M2",
 ]
 SAFETY_COLUMNS = ["Scénario", "Leg", "Départ publié (h)", "Hs max (m)", "Dans les limites"]
+ARRIVAL_COLUMNS = [
+    "Arrivée finale (h)",
+    "Vitesse publiée du dernier leg (kn)",
+    "Coût publié (€)",
+    "Coût M2 (€)",
+    "Écart total (%)",
+    "Écart carburant (%)",
+    "Statut",
+]
 UNSAFE = "publié hors limites"
 
 
@@ -142,9 +153,45 @@ def pareto_calm_table(c: M2Context, plan: CruisePlan, points: int) -> pd.DataFra
     return pareto_table(front, routes)
 
 
+def arrival_row(plan: CruisePlan, t_end_h: float) -> list:
+    """Published and M2 costs of `plan` with the final arrival at `t_end_h`, routes kept.
+
+    Raises:
+        ScheduleInfeasible: when no schedule reaches the last port at that hour.
+    """
+    arr = plan.pub_arr_h.copy()
+    arr[-1] = t_end_h
+    pub = evaluate_schedule(
+        replace(plan.published_problem, t_end_h=t_end_h), dep_h=plan.pub_dep_h, arr_h=arr
+    )
+    prob = replace(plan.problem, t_end_h=t_end_h)
+    sch = solve_schedule(prob)
+    opt = evaluate_schedule(prob, dep_h=sch.dep_h, arr_h=sch.arr_h)
+    return [
+        t_end_h,
+        float(pub.v_kn[-1]),
+        pub.total_eur,
+        opt.total_eur,
+        100.0 * (opt.total_eur - pub.total_eur) / pub.total_eur,
+        100.0 * (opt.fuel_t - pub.fuel_t) / pub.fuel_t,
+        "ok",
+    ]
+
+
+def arrival_table(plan: CruisePlan, hours: Sequence[float]) -> pd.DataFrame:
+    """M2 gain against the final arrival, which is not published [H]: the hour of `plan` first,
+    then each of `hours`. An hour without a schedule is a row of NaNs with its message."""
+    rows = []
+    for t in (float(plan.problem.t_end_h), *map(float, hours)):
+        row, err = safe(lambda t=t: arrival_row(plan, t))
+        rows.append(row if row is not None else [t, *[np.nan] * 5, err])
+    return pd.DataFrame(rows, columns=ARRIVAL_COLUMNS)
+
+
 def run(env: Env) -> ExperimentResult:
     """E1 on the configured scenarios: totals and legs, the published plan re-checked at its
-    published hours in each scenario with a plan, and the Pareto front on calm."""
+    published hours in each scenario with a plan, and on calm the Pareto front and the gain
+    against the assumed final arrival."""
     scenarios = env.cfg["experiments"]["scenarios"]
     results = {s: safe(lambda s=s: env.plan(s)) for s in scenarios}
     plans = {s: p if p is not None else msg for s, (p, msg) in results.items()}
@@ -189,4 +236,12 @@ def run(env: Env) -> ExperimentResult:
         c = env.context("calm")
         tables["pareto_calm"] = pareto_calm_table(c, ok["calm"], env.cfg["pareto"]["points"])
         figures["pareto_calm"] = pareto_figure(tables["pareto_calm"])
+        tables["arrival_calm"] = arrival_table(
+            ok["calm"], env.cfg["experiments"]["final_arrival_h"]
+        )
+        notes.append(
+            "Heure d'arrivée finale à Marseille non publiée [NV], supposée "
+            f"{ok['calm'].problem.t_end_h:.1f} h après le départ [H] ; la table arrival_calm "
+            "recalcule le gain pour d'autres heures, routes figées."
+        )
     return ExperimentResult("E1", "Plan publié vs optimisé", tables, figures, tuple(notes))

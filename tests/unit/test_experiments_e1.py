@@ -5,6 +5,7 @@ import pytest
 
 from cruise.experiments import e1
 from cruise.experiments.e1 import (
+    arrival_table,
     legs_table,
     pareto_calm_table,
     published_safety,
@@ -88,6 +89,24 @@ def test_e1_pareto_calm_table_has_one_row_per_point(calm_ctx, calm_plan):
     assert len(table) == 3 and "Pente duale (€/h)" in table.columns
 
 
+def test_e1_arrival_table_starts_from_the_plan(calm_plan):
+    df = arrival_table(calm_plan, [158])
+    pub, opt = calm_plan.published, calm_plan.optimised
+    assert list(df["Arrivée finale (h)"]) == [calm_plan.problem.t_end_h, 158.0]
+    assert df.loc[0, "Coût publié (€)"] == pytest.approx(pub.total_eur)
+    assert df.loc[0, "Coût M2 (€)"] == pytest.approx(opt.total_eur)
+    gain = 100 * (opt.total_eur - pub.total_eur) / pub.total_eur
+    assert df.loc[0, "Écart total (%)"] == pytest.approx(gain)
+    v = "Vitesse publiée du dernier leg (kn)"
+    assert df.loc[1, v] > df.loc[0, v]  # an earlier arrival is a faster last leg
+    assert (df["Écart total (%)"] < 0).all() and (df["Statut"] == "ok").all()
+
+
+def test_e1_arrival_table_impossible_hour_is_a_row(calm_plan):
+    df = arrival_table(calm_plan, [145])
+    assert df.loc[1, "Statut"] != "ok" and np.isnan(df.loc[1, "Coût M2 (€)"])
+
+
 def _cfg():
     from cruise.config import load_config
 
@@ -111,7 +130,13 @@ def test_e1_run_shapes(calm_ctx, calm_plan):
     )
     r = e1.run(env)
     assert (r.name, r.title) == ("E1", "Plan publié vs optimisé")
-    assert set(r.tables) == {"totals", "legs", "published_safety", "pareto_calm"}
+    assert set(r.tables) == {
+        "totals",
+        "legs",
+        "published_safety",
+        "pareto_calm",
+        "arrival_calm",
+    }
     assert set(r.figures) == {"speeds_calm", "speeds_jul_2025", "pareto_calm"}
     assert "aucune route MRS → BCN" in set(r.tables["totals"]["Statut"])
     assert list(dict.fromkeys(r.tables["published_safety"]["Scénario"])) == ["calm", "jul_2025"]
