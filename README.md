@@ -27,20 +27,19 @@ The first comparison is experiment E1 (published plan against the M2 plan), the 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     S["seed/<br/>ship, ports, regulations,<br/>sources, parameters"] -->|make seed| KG[("Neo4j<br/>knowledge graph")]
-    S -->|"timetable, sea graph,<br/>ship, parameters"| OR
+    S -->|"timetable, sea graph,<br/>ship, parameters"| M1
     W["frozen weather<br/>snapshots"] --> M1
-    KG -->|"Cypher: zones (Q8), ETS and berth rules (Q2, Q9),<br/>port taxes (Q10), recovery rules (Q1, Q6, Q11)"| OR
+    KG <-->|"zones and rules in,<br/>saved runs out"| M1
     subgraph OR["Operations-research models"]
         M0["M0 Floyd<br/>distance checks"] --> M1["M1 Moore-Dijkstra<br/>weather routing"]
         M1 <-->|fixed point| M2["M2-PL schedule LP<br/>duals, ε-constraint"]
         M2 <-->|"bracketing PL ≤ OPT ≤ DAG"| DAG["M2-DAG<br/>ranks, Bellman-Ford"]
         DAG --> M3["M3 recovery<br/>option enumeration"]
     end
-    OR -->|saved runs| KG
-    OR --> D["Streamlit dashboard<br/>6 pages, French"]
-    OR --> E["Experiments E0–E6<br/>CSV, figures"]
+    M3 -->|"plans, fronts,<br/>recovery choices"| D["Streamlit dashboard<br/>6 pages, French"]
+    M3 --> E["Experiments E0–E6<br/>CSV, figures"]
     E --> P["A0 poster<br/>HTML and PDF"]
 ```
 
