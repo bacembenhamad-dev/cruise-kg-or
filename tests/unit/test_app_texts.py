@@ -24,7 +24,7 @@ def test_fr_num():
 
 
 def test_limits_leads_and_method_rows():
-    assert len(LIMITS) == 5 and all(x.endswith(".") for x in LIMITS)
+    assert len(LIMITS) == 7 and all(x.endswith(".") for x in LIMITS)
     assert len(LEADS) == 4
     assert len(METHOD_ROWS) == 14
     assert all(len(r) == len(METHOD_COLUMNS) == 5 for r in METHOD_ROWS)

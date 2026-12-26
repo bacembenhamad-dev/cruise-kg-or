@@ -60,13 +60,15 @@ def fr_num(x: float, decimals: int = 0) -> str:
     return f"{x:,.{decimals}f}".translate(str.maketrans({",": " ", ".": ","}))
 
 
-# Spec §12, "Limites à afficher" and "Pistes".
+# Spec §12, "Limites à afficher" and "Pistes", plus the two assumptions E1 and E6 test.
 LIMITS: tuple[str, ...] = (
     "Pas d'optimum global (décomposition).",
     "Modèle carburant calibré sans donnée constructeur.",
     "Météo rejouée.",
     "Seuils de confort/sécurité = politique supposée.",
     "Gains attendus modestes.",
+    "Arrivée finale à Marseille non publiée, donc supposée (E1).",
+    "Heure à terre comptée 0 € par défaut : le choix de M3 en dépend (E6).",
 )
 LEADS: tuple[str, ...] = (
     "Modèle unifié espace-temps (Wang et al. 2019).",
@@ -132,7 +134,7 @@ METHOD_ROWS: tuple[tuple[str, str, str, str, str], ...] = (
         "Ch7",
         "**rang** + plus court chemin sur graphe sans circuit",
         "discrétisation temporelle (Fagerholt 2010)",
-        "M2-DAG, arcs négatifs",
+        "M2-DAG ; arcs négatifs possibles si $w_i$ est élevé",
     ),
     (
         "Vérification",
@@ -163,7 +165,7 @@ class Equation(NamedTuple):
     latex: str
 
 
-# LaTeX copied from spec §4 and §6 (the sensitivity theorem from §0).
+# Equations as coded; docs/model.md lists where they differ from spec §4 and §6.
 EQUATIONS: tuple[Equation, ...] = (
     Equation(
         "M1 — coût d'arc",
@@ -194,13 +196,13 @@ EQUATIONS: tuple[Equation, ...] = (
         "Ch1, Ch6",
         r"\begin{gathered} A_k = D_{k-1} + t_k \ ;\ d_k/v^{max}_k \le t_k \le d_k/v^{min}"
         r" \ ;\ a_i^-\le A_i\le a_i^+ \\ b_i^-\le D_i\le b_i^+ \ ;\ D_i-A_i\ge s_i^{min}"
-        r" \ ;\ D_0=T_0 \ ;\ A_m\le T_{end} \end{gathered}",
+        r" \ ;\ D_0=T_0 \ ;\ A_m=T_{end} \end{gathered}",
     ),
     Equation("Sensibilité $z^*(b+t)$", "Ch5", r"z^*(b+t)=z^*+\sum y_i^* t_i"),
     Equation(
         "ε-contrainte",
         "Ch5",
-        r"\min f_1 \quad \text{s.c.} \quad f_2\ge\varepsilon_2,\qquad f_2=\sum w_i(D_i-A_i)",
+        r"\min f_1 \quad \text{s.c.} \quad f_2\ge\varepsilon_2,\qquad f_2=\sum_i (D_i-A_i)",
     ),
     Equation(
         "M2-DAG — arcs de navigation et d'escale",
@@ -208,7 +210,7 @@ EQUATIONS: tuple[Equation, ...] = (
         r"\begin{gathered} (i{-}1,\text{dep},\tau)\to(i,\text{arr},\tau')\ \text{si}\ "
         r"d_k/(\tau'-\tau)\in[v^{min},v^{max}_k],\ \text{coût}\ c^{sail}(\tau,\tau') \\"
         r" (i,\text{arr},\tau)\to(i,\text{dep},\tau'')\ \text{si}\ \tau''-\tau\ge s_i^{min},"
-        r"\ \text{coût}\ -w_i(\tau''-\tau) \end{gathered}",
+        r"\ \text{coût}\ (c^{quai}_i-w_i)(\tau''-\tau)+\text{taxe}_i(\tau''-\tau) \end{gathered}",
     ),
     Equation(
         "M3 — choix lexicographique",
