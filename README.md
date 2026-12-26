@@ -4,6 +4,8 @@ Decision support for the navigation of one cruise ship. A Neo4j knowledge graph 
 It runs on one real itinerary, the 7-night Western Mediterranean cruise of MSC Meraviglia from Marseille on 2026-07-20, and is shown in a French Streamlit dashboard, seven validation experiments and an A0 poster.
 Everything runs in Docker. ESSAI (2nd year) *Recherche opérationnelle* project by Bacem Ben Hamad, due 2026-12-30, also a portfolio piece.
 
+**Live dashboard:** https://cruise-kg-or.streamlit.app (in French). After 12 hours without a visit it sleeps: press the button on the page to wake it.
+
 **Status:** P0–P11 done (data, knowledge graph, M0–M3, hand simplex, Pareto, dashboard, experiments E0–E6, poster).
 
 ## Problem
@@ -72,7 +74,7 @@ Experiments E0–E6 of the spec, rerun by `make experiments`. Every number below
 
 ## Dashboard
 
-A French Streamlit dashboard (`make app`, http://localhost:8501) over the same code the CLI runs. The sidebar holds the weather scenario, the maximum Hs allowed and the scrubber mode; every KPI carries a badge `vérifié`, `calculé` or `hypothèse`.
+A French Streamlit dashboard ([online](https://cruise-kg-or.streamlit.app), or `make app` and http://localhost:8501) over the same code the CLI runs. The sidebar holds the weather scenario, the maximum Hs allowed and the scrubber mode; every KPI carries a badge `vérifié`, `calculé` or `hypothèse`.
 
 | Page | What it shows |
 |---|---|

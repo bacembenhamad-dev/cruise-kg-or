@@ -252,7 +252,7 @@ The layout is a dark-red frame with an illustration on top, cream cards on the l
 
 ### Online dashboard
 
-The same dashboard runs on Streamlit Community Cloud with the graph in a Neo4j Aura Free database. `streamlit_app.py` is its entry point: it puts `src/` on the import path and runs `src/cruise/app/main.py`. The dependencies come from `uv.lock`.
+The same dashboard runs at https://cruise-kg-or.streamlit.app, on Streamlit Community Cloud, with the graph in a Neo4j Aura Free database. `streamlit_app.py` is its entry point: it puts `src/` on the import path and runs `src/cruise/app/main.py`. The dependencies come from `uv.lock`.
 
 1. **Graph.** Create a free instance on https://console.neo4j.io and save the credentials file it offers as `aura.env` at the root of the repository (git-ignored). Then run `make seed-aura`: it loads `seed/`, then computes and saves the Pareto fronts with their M2 base plans that the dashboard reads.
 2. **Dashboard.** On https://share.streamlit.io choose "Create app", this repository, branch `main`, file `streamlit_app.py`. In "Advanced settings", choose Python 3.12 and paste the credentials as secrets, in TOML (with quotes). They become environment variables:
@@ -265,4 +265,4 @@ The same dashboard runs on Streamlit Community Cloud with the graph in a Neo4j A
 
 **Limits of the free plans.** The app sleeps after 12 hours without a visit: the page then shows a button that wakes it. Aura Free pauses the database after 72 hours without activity and deletes it after 30 days of pause; resume it from the Aura console, or create a new one with `make seed-aura`. While the database is paused, the pages show "Neo4j injoignable".
 
-**Checked locally (2026-12-26), not on the real services.** A clean copy of the files was run in a container limited to 2.7 GB and 2 CPUs, without `PYTHONPATH` and with the credentials only in `.streamlit/secrets.toml`: the six pages opened without error, M3 at H_max = 4.0 m on the Mistral replay gave the documented choice, and the memory peak was 853 MiB (the limit of Community Cloud is 2.7 GB).
+**Checked online (2026-12-26).** The six pages open without error and M3 at H_max = 4.0 m on the Mistral replay gives the documented choice (640 913.66 €), in about 26 s the first time. In a local container limited to 2.7 GB, the limit of Community Cloud, the memory peak was 853 MiB.
